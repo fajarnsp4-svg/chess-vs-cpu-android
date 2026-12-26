@@ -65,6 +65,25 @@ for(const lvl of [5, 7, 10]){
   if(!ms.some(x=>sameMove(x,m))) throw new Error('illegal move at level '+lvl);
   console.log('level',lvl,'->',squareName(m.from.r,m.from.c)+squareName(m.to.r,m.to.c),lastSearchInfo,'in',Math.round(performance.now()-t0),'ms');
 }
+const dm = lastSearchInfo.match(/d(\d+)/);
+if(!dm || Number(dm[1]) < 4) throw new Error('depth too low for optimized engine: '+lastSearchInfo);
+
+// Mate in 1: 6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1 -> Re8#
+board = [
+  [null,null,null,null,null,null,'bK',null],
+  [null,null,null,null,null,'bP','bP','bP'],
+  [null,null,null,null,null,null,null,null],
+  [null,null,null,null,null,null,null,null],
+  [null,null,null,null,null,null,null,null],
+  [null,null,null,null,null,null,null,null],
+  [null,null,null,null,null,'wP','wP','wP'],
+  [null,null,null,null,'wR',null,'wK',null]
+];
+turn='w'; cpuSide='w'; castling={wK:false,wQ:false,bK:false,bQ:false}; ep=null; halfmove=0; fullmove=1;
+const mateMove = pickCpuMoveIterative(3, 1000);
+console.log('mate-in-1 ->', squareName(mateMove.from.r,mateMove.from.c)+squareName(mateMove.to.r,mateMove.to.c), lastSearchInfo);
+if(mateMove.from.r!==7 || mateMove.from.c!==4 || mateMove.to.r!==0 || mateMove.to.c!==4) throw new Error('missed mate in 1');
+
 console.log('ENGINE TEST OK');
 `;
 vm.runInContext(check, ctx, { filename: 'engine-test.js' });
