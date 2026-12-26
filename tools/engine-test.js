@@ -208,15 +208,15 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   }
   console.log('sfLive OK:', JSON.stringify(liveSnap));
 
-  // Rencana kedalaman tinggi + toggle mode akurasi maks (plafon 60/120 dtk)
+  // Rencana kedalaman tinggi + plafon keras 60 dtk (tanpa opsi 120 dtk)
   ev(`resetGame(); playerSide='w'; cpuSide='b';`);
   const plan = ev('sfPlan()');
   if (plan.minDepth < 20 || plan.maxDepth < 24 || plan.maxThinkMs !== 60000) {
-    throw new Error('sfPlan tidak memenuhi target akurasi: ' + JSON.stringify(plan));
+    throw new Error('sfPlan tidak memenuhi target akurasi / plafon: ' + JSON.stringify(plan));
   }
-  ev('maxAccuracyMode = true');
-  if (ev('sfPlan().maxThinkMs') !== 120000) throw new Error('Mode akurasi maks tidak mengubah plafon');
-  ev('maxAccuracyMode = false');
+  if (html.includes('maxAccBtn') || ev('typeof maxAccuracyMode') !== 'undefined') {
+    throw new Error('Opsi 120 dtk masih ada');
+  }
   console.log('sfPlan OK:', JSON.stringify(plan));
 
   // Rumus akurasi (chess.com): 0cp=100%, ~0.22cp=99%, ~0.9cp=96%
@@ -249,6 +249,24 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   }
   ctx.stockfishBridge.uci = origUci;
   console.log('sfAnalyze OK: depth', aRes.depth, '| multipv', Object.keys(aRes.info).length, '| MultiPV 1 dipulihkan');
+
+  // Plafon keras 60 dtk juga berlaku untuk sfAnalyze
+  const timeouts = [];
+  const realSetTimeout = ctx.setTimeout;
+  ctx.setTimeout = (fn, ms) => { timeouts.push(ms); return realSetTimeout(fn, ms); };
+  await ev(`sfAnalyze('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',16,8)`);
+  ctx.setTimeout = realSetTimeout;
+  if (!timeouts.includes(60000) || timeouts.some(ms => ms > 60000)) {
+    throw new Error('Plafon waktu melanggar 60 dtk: ' + JSON.stringify(timeouts));
+  }
+  console.log('Plafon 60 dtk OK');
+
+  // Posisi partai berjalan tersimpan & dipulihkan setelah app dihentikan/dibuka ulang
+  ev(`resetGame(); saveLive(); board[6][4]=null;`);
+  if (!ev('restoreLive()') || ev('boardToFen()') !== 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1') {
+    throw new Error('restoreLive gagal memulihkan papan');
+  }
+  console.log('restoreLive OK: papan dipulihkan dari localStorage');
 
   console.log('SEMUA TEST LULUS');
 })().catch(e => { console.error(e); process.exit(1); });

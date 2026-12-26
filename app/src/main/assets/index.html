@@ -155,7 +155,6 @@
     </div>
     <button id="newGame">Game Baru</button>
     <button id="undoBtn" class="secondary">Undo</button>
-    <button id="maxAccBtn" class="secondary">Akurasi Maks: Mati</button>
     <button id="reportBtn">Riwayat &amp; Akurasi</button>
   </div>
 
@@ -377,6 +376,7 @@ function doPlayerMove(m){
   moveHistory.push(cloneState());
   applyMove(m);
   recordMove(fenBefore, uci, mover, null, 0, 0);
+  saveLive();
   selected=null; legalForSelected=[];
   render();
   updateStatus();
@@ -408,9 +408,7 @@ function updateStatus(){
 
 /* ===== Stockfish 19 Full (native UCI, satu-satunya mesin CPU) ===== */
 // Kedalaman adaptif tanpa movetime: stop hanya bila >=3 kedalaman konsisten (spread <=4 cp),
-// sehingga posisi tajam memakai penuh plafon aman 60 dtk (atau 120 dtk di mode Akurasi Maks).
-let maxAccuracyMode = false;
-try{ maxAccuracyMode = localStorage.getItem('caturMaxAcc') === '1'; }catch(e){}
+// sehingga posisi tajam memakai penuh plafon keras 60 dtk.
 function sfPlan(){
   const st = {castling,ep,halfmove,fullmove};
   const legal = legalMoves(board, turn, st);
@@ -431,7 +429,7 @@ function sfPlan(){
   const softMs = Math.round(9000 + 6500*ph + (checked?2000:0) + Math.min(3000, captures*300));
   return {
     minDepth: Math.max(20, max - 3), maxDepth: max,
-    minThinkMs, softMs, maxThinkMs: maxAccuracyMode ? 120000 : 60000
+    minThinkMs, softMs, maxThinkMs: 60000
   };
 }
 
@@ -472,9 +470,63 @@ function scoreOf(e){
 function accPct(cpLoss){
   return Math.max(0, Math.min(100, 103.1668*Math.exp(-0.04354*Math.min(1000, Math.max(0, cpLoss))) - 3.1669));
 }
+// Simpan posisi partai yang sedang berjalan agar minimize / process kill oleh Android
+// tidak mengembalikan papan ke awal saat app dibuka lagi.
+const LIVE_KEY = 'caturLive';
+function saveLive(){
+  try{
+    localStorage.setItem(LIVE_KEY, JSON.stringify({
+      board, turn, castling, ep, halfmove, fullmove,
+      lastMove, prevCpuMove, gameOver, moveList, moveHistory,
+      playerSide, cpuSide, viewSide,
+      sideSel: document.getElementById('side').value
+    }));
+  }catch(e){}
+}
+function restoreLive(){
+  try{
+    const s = JSON.parse(localStorage.getItem(LIVE_KEY) || 'null');
+    if(!s || !Array.isArray(s.board) || s.board.length !== 8 || !Array.isArray(s.moveHistory)) return false;
+    moveHistory = s.moveHistory;
+    restoreState({
+      board: s.board, turn: s.turn, castling: s.castling, ep: s.ep,
+      halfmove: s.halfmove, fullmove: s.fullmove,
+      lastMove: s.lastMove, prevCpuMove: s.prevCpuMove,
+      gameOver: !!s.gameOver, moveList: Array.isArray(s.moveList) ? s.moveList : []
+    });
+    playerSide = s.playerSide || 'w';
+    cpuSide = s.cpuSide || (playerSide === 'w' ? 'b' : 'w');
+    viewSide = s.viewSide || playerSide;
+    const sideSel = document.getElementById('side');
+    if(sideSel && s.sideSel) sideSel.value = s.sideSel;
+    selected = null; legalForSelected = []; pendingPromo = null;
+    clearThinking(); thinkingEl.textContent = '';
+    render(); updateStatus();
+    if(!gameOver && turn === cpuSide){ const tok = gameToken; setTimeout(()=>cpuMove(tok), 300); }
+    return true;
+  }catch(e){ return false; }
+}
+// Hentikan MSG search saat app ke background: Android (phantom process killer)
+// membunuh child Process CPU-tinggi beserta app induknya bila tetap berjalan.
+window.onAppPause = function(){
+  saveLive();
+  sfCancel();
+  clearThinking();
+  thinkingEl.textContent = '';
+};
+window.onAppResume = function(){
+  if(!gameOver && turn === cpuSide && !sfLive()){
+    const tok = gameToken;
+    setTimeout(()=>cpuMove(tok), 300);
+  }
+};
+if(document.addEventListener) document.addEventListener('visibilitychange', ()=>{
+  if(document.hidden) window.onAppPause(); else window.onAppResume();
+});
+
 // Game baru mengarsipkan partai sebelumnya agar "Riwayat & Akurasi" selalu menunjukkan partai terakhir
 const _origResetGame = resetGame;
-window.resetGame = function(){ finishGameRecord(); return _origResetGame(); };
+window.resetGame = function(){ finishGameRecord(); const r = _origResetGame(); saveLive(); return r; };
 
 async function cpuMove(token){
   if(gameOver || turn!==cpuSide) return;
@@ -552,6 +604,7 @@ async function cpuMove(token){
   moveHistory.push(cloneState());
   applyMove(m);
   recordMove(fenBefore, res.uci.toLowerCase(), mover, top ? scoreOf(top) : null, res.depth, res.nodes);
+  saveLive();
   render();
   updateStatus();
 }
@@ -576,12 +629,12 @@ document.getElementById('undoBtn').addEventListener('click', ()=>{
   selected=null; legalForSelected=[];
   clearThinking();
   thinkingEl.textContent = '';
-  render(); updateStatus();
+  render(); updateStatus(); saveLive();
 });
 
 document.getElementById('flipBtn').addEventListener('click', ()=>{
   viewSide = viewSide==='w' ? 'b' : 'w';
-  render();
+  render(); saveLive();
 });
 
 document.getElementById('side').addEventListener('change', ()=>{
@@ -607,14 +660,6 @@ const reportModal = document.getElementById('reportModal');
 const reportBody = document.getElementById('reportBody');
 const reportTitle = document.getElementById('reportTitle');
 const reportBtn = document.getElementById('reportBtn');
-const maxAccBtn = document.getElementById('maxAccBtn');
-function updateMaxAccBtn(){ maxAccBtn.textContent = 'Akurasi Maks: ' + (maxAccuracyMode ? '120 dtk' : 'Mati'); }
-updateMaxAccBtn();
-maxAccBtn.addEventListener('click', ()=>{
-  maxAccuracyMode = !maxAccuracyMode;
-  try{ localStorage.setItem('caturMaxAcc', maxAccuracyMode ? '1' : '0'); }catch(e){}
-  updateMaxAccBtn();
-});
 document.getElementById('reportClose').addEventListener('click', ()=>{
   reportModal.classList.remove('show');
 });
@@ -680,8 +725,8 @@ reportBtn.addEventListener('click', async ()=>{
   } finally { analyzing = false; reportBtn.disabled = false; }
 });
 
-// init
-resetGame();
+// init: lanjutkan partai terakhir bila ada, bukan selalu mulai dari awal
+if(!restoreLive()) resetGame();
 </script>
 </body>
 </html>

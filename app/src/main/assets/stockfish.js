@@ -13,7 +13,7 @@
 (function () {
   if (typeof window === 'undefined') return;
 
-  const MAX_THINK_MS = 60000;     // plafon aman default (bisa dinaikkan lewat plan.maxThinkMs)
+  const MAX_THINK_MS = 60000;     // plafon keras: tak ada pencarian yang melebihi 60 detik
   const DEFAULT_THREADS = 8;      // Mi 17: 8 core (2 prime + 6 mid)
   const DEFAULT_HASH = 512;       // MB, aman dengan RAM > 4 GB
   const sf = {
@@ -121,7 +121,7 @@
       if (sf.pending === p && !p.stopSent && !p.cancelled) {
         p.stopSent = send('stop');
       }
-    }, plan.maxThinkMs || MAX_THINK_MS);
+    }, Math.min(MAX_THINK_MS, plan.maxThinkMs || MAX_THINK_MS));
     sf.pending = p;
     if (plan.multiPV && plan.multiPV > 1) send('setoption name MultiPV value ' + plan.multiPV);
     send('position fen ' + fen);
@@ -149,7 +149,7 @@
       minDepth: depth || 16,
       minThinkMs: 0,
       softMs: 0,
-      maxThinkMs: 180000
+      maxThinkMs: MAX_THINK_MS
     }, null);
   };
 

@@ -10,8 +10,8 @@ android {
         applicationId "com.fajar.catur"
         minSdk 21
         targetSdk 34
-        versionCode 32
-        versionName "2.0.6"
+        versionCode 33
+        versionName "2.0.7"
     }
 
     signingConfigs {
