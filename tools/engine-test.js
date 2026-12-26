@@ -178,6 +178,15 @@ gameToken++;
 if(await stale !== null) throw new Error('stale CPU search was not cancelled');
 console.log('stale search cancel: OK');
 
+// offline audio helpers (safe without browser AudioContext)
+board = initialBoard(); turn='w'; cpuSide='b';
+castling={wK:true,wQ:true,bK:true,bQ:true}; ep=null; halfmove=0; fullmove=1;
+const e4s = legalMoves(board,'w',{castling,ep,halfmove,fullmove}).find(m=>m.from.r===6&&m.from.c===4&&m.to.r===4&&m.to.c===4);
+sfxForMove(e4s, 'e4'); sfxEnd('win'); sfxEnd('draw');
+updateSoundBtn();
+if(soundBtn.textContent !== '🔊') throw new Error('sound button label wrong: '+soundBtn.textContent);
+console.log('offline audio: OK');
+
 console.log('ENGINE TEST OK');
 `;
 vm.runInContext('(async function(){\n' + check + '\n})()', ctx, { filename: 'engine-test.js' })
