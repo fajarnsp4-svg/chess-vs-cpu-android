@@ -13,7 +13,9 @@
 (function () {
   if (typeof window === 'undefined') return;
 
-  const MAX_THINK_MS = 60000;
+  const MAX_THINK_MS = 60000;     // plafon aman default (bisa dinaikkan lewat plan.maxThinkMs)
+  const DEFAULT_THREADS = 8;      // Mi 17: 8 core (2 prime + 6 mid)
+  const DEFAULT_HASH = 512;       // MB, aman dengan RAM > 4 GB
   const sf = {
     ready: false,
     started: false,
@@ -108,6 +110,7 @@
       resolve: resolve,
       fen: fen,
       plan: plan,
+      analysis: !!plan.analysis,
       t0: now(),
       recent: [],        // evaluasi akhir tiap kedalaman: {depth, uci, score}
       stopSent: false,
@@ -118,10 +121,11 @@
       if (sf.pending === p && !p.stopSent && !p.cancelled) {
         p.stopSent = send('stop');
       }
-    }, MAX_THINK_MS);
+    }, plan.maxThinkMs || MAX_THINK_MS);
     sf.pending = p;
+    if (plan.multiPV && plan.multiPV > 1) send('setoption name MultiPV value ' + plan.multiPV);
     send('position fen ' + fen);
-    send('go depth ' + (plan.maxDepth || 24));
+    send('go depth ' + (plan.maxDepth || 28));
   }
 
   // plan: { minDepth, maxDepth, minThinkMs, softMs } — tanpa movetime; plafon aman 60 dtk
@@ -134,6 +138,19 @@
       const prevResolve = prev.resolve;
       prev.resolve = v => { prevResolve(v); beginSearch(fen, plan, onInfo, onProgress, resolve); };
     });
+  };
+
+  // Analisa akurasi on-demand: MultiPV sementara, tanpa early-stop, lalu kembali ke MultiPV 1
+  window.sfAnalyze = function (fen, depth, multiPV) {
+    return window.sfSearch(fen, {
+      analysis: true,
+      multiPV: multiPV || 8,
+      maxDepth: depth || 16,
+      minDepth: depth || 16,
+      minThinkMs: 0,
+      softMs: 0,
+      maxThinkMs: 180000
+    }, null);
   };
 
   // Snapshot progres langsung untuk status UI (tetap bergerak walau baris info jarang)
@@ -198,9 +215,9 @@
   window.stockfishLine = function (line) {
     if (line === 'uciok') {
       const cores = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4;
-      const threads = Math.min(4, Math.max(2, Math.floor(cores / 2)));
+      const threads = Math.min(DEFAULT_THREADS, Math.max(2, cores));
       send('setoption name Threads value ' + threads);
-      send('setoption name Hash value 256');
+      send('setoption name Hash value ' + DEFAULT_HASH);
       send('setoption name MultiPV value 1'); // kekuatan penuh, panah dari riwayat kedalaman
       send('isready');
       return;
@@ -233,6 +250,7 @@
     if (line.indexOf('info ') === 0) {
       if (!sf.pending || sf.pending.cancelled) return;
       const dm = /depth (\d+)/.exec(line);
+      const mm = /multipv (\d+)/.exec(line);
       const sm = /score (cp|mate) (-?\d+)/.exec(line);
       const pm = / pv (\S+)/.exec(line);
       const nm = /nodes (\d+)/.exec(line);
@@ -251,9 +269,12 @@
         pv: / pv (.+)$/.exec(line)[1].trim(),
         uci: pm[1]
       };
-      sf.info[1] = entry;
-      sf.latest = entry;
+      const mp = mm ? parseInt(mm[1], 10) : 1;
+      if (p.analysis && d > sf.bestDepth) sf.info = {}; // simpan hanya kedalaman final
+      sf.info[mp] = entry;
+      if (mp === 1) sf.latest = entry;
       if (d > sf.bestDepth) sf.bestDepth = d;
+      if (p.analysis) return; // mode analisa akurasi: kumpulkan semua multipv tanpa early-stop
 
       const prev = sf.history[0];
       if (!prev || prev.uci !== entry.uci) sf.history.unshift(entry);
@@ -264,25 +285,23 @@
         sf.lastInfoAt = now();
         if (p.onInfo) p.onInfo({ depth: sf.bestDepth, nodes: entry.nodes, nps: entry.nps, score: scoreCp(entry) });
       }
-      // Early-stop dinamis: tidak boleh berhenti sebelum kedalaman & waktu minimum tercapai.
-      // Setelah itu, stop bila evaluasi benar-benar stabil; posisi tajam terus mendalam
-      // hingga plafon aman 60 detik.
+      // Early-stop ketat untuk akurasi tinggi: baru berhenti bila >=3 kedalaman berturut-turut
+      // memilih langkah sama dengan spread evaluasi <=4 cp (atau <=8 cp setelah softMs dengan
+      // 4 kedalaman konsisten). Posisi tajam / evaluasi bergoyang memakai penuh plafon waktu.
       const plan = p.plan || {};
-      const minD = plan.minDepth || 18;
-      const minThinkMs = plan.minThinkMs || 3000;
-      const softMs = plan.softMs || 8000;
-      if (!p.stopSent && d >= minD && d < plan.maxDepth && entry.score !== undefined) {
+      const minD = plan.minDepth || 22;
+      const minThinkMs = plan.minThinkMs || 5000;
+      const softMs = plan.softMs || 14000;
+      if (!p.stopSent && mp === 1 && d >= minD && d < plan.maxDepth && entry.score !== undefined) {
         const elapsed = now() - p.t0;
         if (elapsed < minThinkMs) return;
         p.recent.push({ depth: d, uci: entry.uci, score: entry.score });
         if (p.recent.length > 4) p.recent.shift();
         const r = p.recent;
+        const same = r.length >= 3 && r.every(x => x.uci === r[0].uci);
         const spread = Math.max(...r.map(x => x.score)) - Math.min(...r.map(x => x.score));
-        const last2 = r.length >= 2 && r[r.length - 1].uci === r[r.length - 2].uci
-          && Math.abs(r[r.length - 1].score - r[r.length - 2].score) <= 8;
-        const stable = (r.length >= 3 && r.every(x => x.uci === r[0].uci) && spread <= 6)
-          || (elapsed >= softMs && last2)
-          || (r.length >= 3 && elapsed >= softMs && spread <= 12);
+        const stable = (same && spread <= 4)
+          || (same && r.length >= 4 && elapsed >= softMs && spread <= 8);
         if (stable) p.stopSent = send('stop');
       }
       return;
@@ -290,6 +309,7 @@
     if (line.indexOf('bestmove ') === 0) {
       const p = sf.pending;
       if (!p) return;
+      if (p.analysis) send('setoption name MultiPV value 1'); // kembalikan mode kekuatan penuh
       // Menutup pencarian lama yang dibatalkan; sfSearch berikutnya baru mulai setelah ini.
       if (p.cancelled) { finishPending(null); return; }
       const bm = /bestmove (\S+)/.exec(line);

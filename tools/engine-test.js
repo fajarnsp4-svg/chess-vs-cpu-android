@@ -30,6 +30,12 @@ const ctx = {
 };
 ctx.window = ctx;
 ctx.navigator = { hardwareConcurrency: 8 };
+const store = {};
+ctx.localStorage = {
+  getItem: k => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+  setItem: (k, v) => { store[k] = String(v); },
+  removeItem: k => { delete store[k]; }
+};
 
 // Mock UCI: balas uciok/readyok, lalu beri bestmove legal pertama untuk posisi yang dikirim
 let lastFen = null;
@@ -201,6 +207,48 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
     throw new Error('sfLive tidak melaporkan progres: ' + JSON.stringify(liveSnap));
   }
   console.log('sfLive OK:', JSON.stringify(liveSnap));
+
+  // Rencana kedalaman tinggi + toggle mode akurasi maks (plafon 60/120 dtk)
+  ev(`resetGame(); playerSide='w'; cpuSide='b';`);
+  const plan = ev('sfPlan()');
+  if (plan.minDepth < 20 || plan.maxDepth < 24 || plan.maxThinkMs !== 60000) {
+    throw new Error('sfPlan tidak memenuhi target akurasi: ' + JSON.stringify(plan));
+  }
+  ev('maxAccuracyMode = true');
+  if (ev('sfPlan().maxThinkMs') !== 120000) throw new Error('Mode akurasi maks tidak mengubah plafon');
+  ev('maxAccuracyMode = false');
+  console.log('sfPlan OK:', JSON.stringify(plan));
+
+  // Rumus akurasi (chess.com): 0cp=100%, ~0.22cp=99%, ~0.9cp=96%
+  if (ev('accPct(0)') < 99.99 || ev('accPct(0.22)') < 98.9 || ev('accPct(0.9)') < 95.5 || ev('accPct(0.9)') > 96.5) {
+    throw new Error('Rumus akurasi tidak sesuai');
+  }
+  console.log('accPct OK:', ev('[accPct(0),accPct(0.22),accPct(0.9),accPct(10)].map(x=>x.toFixed(1)).join(", ")'));
+  ev('resetGame()'); // arsipkan partai uji sebelumnya, mulai catatan baru
+  ev("recordMove('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1','e2e4','w',25,28,5000000)");
+  if (ev('loadGames()[0].moves.length') !== 1) throw new Error('Riwayat partai tidak tersimpan');
+  console.log('Riwayat tersimpan OK:', ev('JSON.stringify(loadGames()[0].moves[0])'));
+
+  // sfAnalyze: MultiPV sementara, kumpulkan semua PV, lalu pulihkan MultiPV 1
+  const anCmds = [];
+  ctx.stockfishBridge.uci = c => {
+    anCmds.push(c);
+    if (c.indexOf('go depth ') === 0) {
+      for (let k = 1; k <= 8; k++) {
+        const pv = 'e' + (1 + k) + 'e4 a7a6';
+        ctx.window.stockfishLine('info depth 16 seldepth 20 multipv ' + k + ' score cp ' + (60 - k * 5) +
+          ' nodes 1000000 nps 1000000 time 1000 pv ' + pv);
+      }
+      ctx.window.stockfishLine('bestmove e2e4');
+    }
+  };
+  const aRes = await ev(`sfAnalyze('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',16,8)`);
+  if (!aRes || !aRes.info || !aRes.info[1] || !aRes.info[8]) throw new Error('sfAnalyze gagal mengumpulkan MultiPV');
+  if (!anCmds.includes('setoption name MultiPV value 8') || anCmds[anCmds.length - 1] !== 'setoption name MultiPV value 1') {
+    throw new Error('sfAnalyze tidak memulihkan MultiPV 1');
+  }
+  ctx.stockfishBridge.uci = origUci;
+  console.log('sfAnalyze OK: depth', aRes.depth, '| multipv', Object.keys(aRes.info).length, '| MultiPV 1 dipulihkan');
 
   console.log('SEMUA TEST LULUS');
 })().catch(e => { console.error(e); process.exit(1); });
