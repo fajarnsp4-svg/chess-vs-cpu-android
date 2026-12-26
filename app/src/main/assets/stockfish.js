@@ -1,15 +1,19 @@
 /* ===== Stockfish 19 full (native arm64 UCI bridge) =====
  * Engine process dijalankan MainActivity dari nativeLibraryDir/libstockfish.so.
  * Baris UCI masuk lewat window.stockfishLine(line); perintah keluar lewat stockfishBridge.uci().
+ * Pencarian dinamis: go depth <kedalaman adaptif>, berhenti lebih awal bila evaluasi stabil,
+ * dengan plafon aman 60 detik untuk posisi yang benar-benar kompleks.
  */
 (function () {
   if (typeof window === 'undefined') return;
 
+  const MAX_THINK_MS = 60000;
   const sf = {
     ready: false,
     started: false,
     pending: null,
     info: {},          // multipv -> {depth, score, nodes, pv, uci}
+    history: [],       // kandidat terbaik per kedalaman (panah + early-stop)
     bestDepth: 0,
     lastInfoAt: 0,
     readyWaiters: []
@@ -23,10 +27,20 @@
     const b = bridge();
     if (b) b.uci(cmd);
   }
-  function scoreCp(m) {
-    if (!m) return -99999;
-    if (m.scoreMate !== undefined) return m.scoreMate > 0 ? 99900 - Math.abs(m.scoreMate) : -99900 + Math.abs(m.scoreMate);
-    return m.score || 0;
+  function scoreCp(e) {
+    if (!e) return 0;
+    if (e.scoreMate !== undefined) return e.scoreMate > 0 ? 99900 - Math.abs(e.scoreMate) : -99900 + Math.abs(e.scoreMate);
+    return e.score || 0;
+  }
+  function now() {
+    return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+  }
+  function finishPending(result) {
+    if (!sf.pending) return;
+    const p = sf.pending;
+    sf.pending = null;
+    clearTimeout(p.safetyTimer);
+    p.resolve(result);
   }
 
   sf.handshake = function () {
@@ -51,36 +65,46 @@
   };
 
   window.sfCancel = function () {
-    if (sf.pending) {
-      const p = sf.pending;
-      sf.pending = null;
-      p.resolve(null);
-    }
     send('stop');
+    finishPending(null);
   };
 
-  window.sfSearch = function (fen, timeMs, onInfo) {
+  // plan: { minDepth, maxDepth } — tanpa movetime; plafon aman 60 dtk
+  window.sfSearch = function (fen, plan, onInfo) {
     if (sf.pending) window.sfCancel();
     return new Promise(resolve => {
       sf.info = {};
+      sf.history = [];
       sf.bestDepth = 0;
-      sf.pending = {
+      sf.lastInfoAt = 0;
+      const p = {
         onInfo: onInfo || null,
         resolve: resolve,
-        t0: (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()
+        plan: plan,
+        t0: now(),
+        stableCount: 0,
+        lastStable: null,
+        stopSent: false,
+        safetyTimer: null
       };
+      p.safetyTimer = setTimeout(() => {
+        if (sf.pending === p && !p.stopSent) {
+          p.stopSent = true;
+          send('stop');
+        }
+      }, MAX_THINK_MS);
+      sf.pending = p;
       send('position fen ' + fen);
-      send('go movetime ' + Math.round(timeMs));
+      send('go depth ' + plan.maxDepth);
     });
   };
 
-  window.sfCandidates = function (info) {
-    const entries = Object.keys(info || {}).map(k => info[k]).filter(x => x && x.uci);
-    entries.sort((a, b) => scoreCp(b) - scoreCp(a));
+  window.sfCandidates = function () {
     const out = [];
-    for (const e of entries) {
-      const m = window.uciToMove(e.uci);
-      if (m) out.push({ m: m, val: scoreCp(e) });
+    for (const h of sf.history) {
+      if (out.some(x => x.uci === h.uci)) continue;
+      const m = window.uciToMove(h.uci);
+      if (m) out.push({ m: m, val: scoreCp(h) });
       if (out.length >= 3) break;
     }
     return out;
@@ -121,7 +145,7 @@
       const threads = Math.min(4, Math.max(2, Math.floor(cores / 2)));
       send('setoption name Threads value ' + threads);
       send('setoption name Hash value 256');
-      send('setoption name MultiPV value 3');
+      send('setoption name MultiPV value 1'); // kekuatan penuh, panah dari riwayat kedalaman
       send('isready');
       return;
     }
@@ -137,10 +161,8 @@
       const dm = /depth (\d+)/.exec(line);
       const sm = /score (cp|mate) (-?\d+)/.exec(line);
       const pm = / pv (\S+)/.exec(line);
-      const mm = /multipv (\d+)/.exec(line);
       const nm = /nodes (\d+)/.exec(line);
       if (!dm || !sm || !pm) return;
-      const idx = mm ? parseInt(mm[1], 10) : 1;
       const d = parseInt(dm[1], 10);
       const entry = {
         depth: d,
@@ -150,14 +172,31 @@
         pv: / pv (.+)$/.exec(line)[1].trim(),
         uci: pm[1]
       };
-      sf.info[idx] = entry;
-      if (idx === 1 && d > sf.bestDepth) sf.bestDepth = d;
+      sf.info[1] = entry;
+      if (d > sf.bestDepth) sf.bestDepth = d;
+
+      const prev = sf.history[0];
+      if (!prev || prev.uci !== entry.uci) sf.history.unshift(entry);
+      else { prev.depth = d; prev.nodes = entry.nodes; prev.score = entry.score; prev.scoreMate = entry.scoreMate; }
+      if (sf.history.length > 16) sf.history.length = 16;
+
       const p = sf.pending;
-      if (p && p.onInfo) {
-        const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-        if (now - sf.lastInfoAt >= 140) {
-          sf.lastInfoAt = now;
-          p.onInfo({ depth: sf.bestDepth, nodes: entry.nodes, info: sf.info });
+      if (!p) return;
+      if (now() - sf.lastInfoAt >= 140) {
+        sf.lastInfoAt = now();
+        if (p.onInfo) p.onInfo({ depth: sf.bestDepth, nodes: entry.nodes, score: scoreCp(entry) });
+      }
+      // Early-stop: setelah kedalaman minimum, bila kandidat & evaluasi stabil 3 iterasi berturut-turut
+      const plan = p.plan || {};
+      const minD = plan.minDepth || 14;
+      if (!p.stopSent && d >= minD && d < plan.maxDepth && entry.score !== undefined) {
+        const same = p.lastStable && p.lastStable.uci === entry.uci;
+        const close = p.lastStable && Math.abs(entry.score - p.lastStable.score) <= 8;
+        p.stableCount = (same && close) ? p.stableCount + 1 : 0;
+        p.lastStable = entry;
+        if (p.stableCount >= 3) {
+          p.stopSent = true;
+          send('stop');
         }
       }
       return;
@@ -165,15 +204,12 @@
     if (line.indexOf('bestmove ') === 0) {
       const bm = /bestmove (\S+)/.exec(line);
       const p = sf.pending;
-      sf.pending = null;
-      if (!p) return;
-      const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-      p.resolve({
+      finishPending({
         uci: bm ? bm[1] : '(none)',
         info: sf.info,
         depth: sf.bestDepth,
         nodes: sf.info[1] ? sf.info[1].nodes : 0,
-        ms: Math.round(now - p.t0)
+        ms: Math.round(now() - (p ? p.t0 : now()))
       });
     }
   };

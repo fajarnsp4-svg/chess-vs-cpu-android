@@ -5,7 +5,8 @@ Game catur lawan **Stockfish 19 Full** untuk Android. Dibungkus sebagai aplikasi
 ## Fitur
 - Main sebagai Putih atau Hitam
 - **Satu-satunya mesin CPU: Stockfish 19 Full** (rilis `sf_19`, NNUE SFNNv16 penuh tertanam ~98 MB), dikompilasi native arm64 PIE via Android NDK r27c di GitHub Actions dan dijalankan rootless dari `nativeLibraryDir`
-- Multi-thread (2–4 thread sesuai jumlah core, Hash 256 MB), MultiPV 3 untuk panah kandidat, budget waktu adaptif 0,7–5 detik/langkah lewat UCI (`position fen` + `go movetime`)
+- Multi-thread (2–4 thread sesuai jumlah core, Hash 256 MB), **MultiPV 1 (kekuatan penuh)**; panah kandidat diambil dari riwayat langkah terbaik antar-kedalaman
+- **Pencarian dinamis tanpa `movetime`**: kedalaman adaptif 16–26 sesuai fase & kompleksitas posisi (`go depth`), berhenti lebih awal setelah evaluasi stabil 3 iterasi berturut-turut (≥ kedalaman minimum), dengan plafon aman **60 detik** bila posisi benar-benar keras
 - Aturan & validasi langkah di sisi klien (legal moves, rokade, en passant, promosi, skak/skakmat/remis, pengulangan 3x, material tidak cukup, 50 langkah); `bestmove` dari Stockfish dipetakan ke langkah legal sebelum dieksekusi
 - Visualisasi proses mikir: panah kandidat langsung di papan (hijau = terbaik sementara, kuning = 2 alternatif) + status `Stockfish 19 dN - langkah · ms · node` yang **tetap tertampil setelah langkah selesai**
 - Tombol putar papan, Undo, highlight merah menyala untuk langkah terakhir

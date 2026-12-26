@@ -391,17 +391,24 @@ function updateStatus(){
 }
 
 /* ===== Stockfish 19 Full (native UCI, satu-satunya mesin CPU) ===== */
-function sfBudgetMs(){
-  const legal = legalMoves(board, turn, {castling,ep,halfmove,fullmove});
-  if(legal.length <= 2) return 700;
-  let phase = 0;
+// Kedalaman adaptif: tanpa movetime; early-stop saat evaluasi stabil, plafon aman 60 dtk di stockfish.js
+function sfPlan(){
+  const st = {castling,ep,halfmove,fullmove};
+  const legal = legalMoves(board, turn, st);
+  if(legal.length === 0) return {minDepth:1, maxDepth:1};
+  let phase = 0, captures = 0;
+  for(const m of legal) if(m.capture || m.promo) captures++;
   for(let r=0;r<8;r++) for(let c=0;c<8;c++){
     const p=board[r][c]; if(!p) continue;
     const t=typeOf(p);
     phase += (t==='q'?4:t==='r'?2:(t==='b'||t==='n')?1:0);
   }
-  if(fullmove <= 6) return 1200;
-  return Math.round(1500 + 3500 * Math.min(1, phase/24));
+  const ph = Math.min(1, phase/24); // 0 = endgame, 1 = pembukaan
+  const checked = inCheck(board, turn);
+  let max = Math.round(16 + 4*ph + (ph<0.35 ? 2 : 0) + (checked?1:0) + Math.min(2, Math.floor(captures/4)));
+  if(legal.length <= 2) max = 20;   // langkah terpaksa: murah, dalami
+  max = Math.max(16, Math.min(26, max));
+  return {minDepth: Math.max(12, max - 3), maxDepth: max};
 }
 
 async function cpuMove(token){
@@ -421,12 +428,11 @@ async function cpuMove(token){
   }
 
   const t0 = performance.now();
-  const res = await sfSearch(boardToFen(), sfBudgetMs(), info=>{
+  const res = await sfSearch(boardToFen(), sfPlan(), info=>{
     if(myToken !== gameToken) return;
     lastSearchInfo = 'd' + info.depth + ' · ' + info.nodes + 'n';
-    const top = info.info && info.info[1];
-    if(top) lastSearchVal = top.scoreMate !== undefined ? top.scoreMate : (top.score || 0);
-    const cands = sfCandidates(info.info);
+    lastSearchVal = info.score;
+    const cands = sfCandidates();
     setThinkingArrows(cands, {
       depth: info.depth, nodes: info.nodes,
       ms: Math.round(performance.now()-t0),

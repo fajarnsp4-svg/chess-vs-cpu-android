@@ -39,12 +39,15 @@ ctx.stockfishBridge = {
     if (cmd === 'uci') return ctx.window.stockfishLine('uciok');
     if (cmd === 'isready') return ctx.window.stockfishLine('readyok');
     if (cmd.indexOf('position fen ') === 0) lastFen = cmd.slice('position fen '.length);
-    if (cmd.indexOf('go movetime ') === 0) {
+    if (cmd.indexOf('go depth ') === 0) {
+      const maxD = parseInt(cmd.split(' ')[2], 10);
       const best = vm.runInContext(`(()=>{
         const all = legalMoves(board, turn, {castling,ep,halfmove,fullmove});
         return moveLabel(all[0]).toLowerCase();
       })()`, ctx);
-      ctx.window.stockfishLine('info depth 12 score cp 25 nodes 1000 pv ' + best);
+      for (let d = 1; d <= maxD; d++) {
+        ctx.window.stockfishLine('info depth ' + d + ' score cp 25 nodes ' + (d * 100) + ' pv ' + best);
+      }
       ctx.window.stockfishLine('bestmove ' + best);
     }
   }
