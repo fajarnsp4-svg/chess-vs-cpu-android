@@ -481,7 +481,7 @@ function evaluate(b){
         for(let dc=-1;dc<=1;dc++){
           const cc=c+dc; if(cc<0||cc>7) continue;
           const pp=b[rr][cc];
-          if(pp && pp[0]!==color && pp[1]==='p'){ passed=false; break; }
+          if(pp && pp[0]!==color && typeOf(pp)==='p'){ passed=false; break; }
         }
       }
       if(passed) v += (18 + (color==='w' ? (7-r)*4 : r*4)) * (1 + eg*1.5);
@@ -504,7 +504,7 @@ function evaluate(b){
         for(let dc=-1;dc<=1;dc++){
           const cc=c+dc; if(cc<0||cc>7) continue;
           const pp=b[rr][cc];
-          if(pp && pp[0]===color && pp[1]==='p') shield++;
+          if(pp && pp[0]===color && typeOf(pp)==='p') shield++;
         }
       }
       v += shield * 10 * mg; // pawn shield

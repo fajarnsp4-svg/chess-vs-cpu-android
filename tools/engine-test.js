@@ -163,6 +163,20 @@ if(moveList.join(' ') !== 'O-O') throw new Error('castling SAN wrong: '+moveList
   console.log('colour-aware null-move pruning: OK');
 }
 
+// Evaluation must treat pawn colours symmetrically (passed pawn / king shield).
+// A black pawn blocked by a white pawn must not receive a phantom passed bonus,
+// and a white king behind its own pawns must get the same shield as a black king.
+{
+  const sb = Array.from({length:8},()=>Array(8).fill(null));
+  const put = (sq,p)=>{ sb[8-Number(sq[1])]['abcdefgh'.indexOf(sq[0])]=p; };
+  put('a7','bP'); put('a5','wP'); put('e8','bK'); put('e1','wK');
+  const sv = evaluate(sb);
+  const mirrored = sb.slice().reverse().map(r=>r.map(p=>p ? (p[0]==='w'?'b':'w')+p[1] : null));
+  if(sv !== -evaluate(mirrored)) throw new Error('evaluate not colour-symmetric: '+sv+' vs '+evaluate(mirrored));
+  if(sv > 30) throw new Error('blocked black pawn got phantom passed bonus: '+sv);
+  console.log('colour-symmetric evaluation (passed pawns / king shield): OK');
+}
+
 // opponent modelling: predict user's likely replies and avoid traps among near-tied moves
 {
   const pb = Array.from({length:8},()=>Array(8).fill(null));
