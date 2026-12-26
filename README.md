@@ -1,6 +1,6 @@
 # Catur vs CPU (Android)
 
-Aplikasi catur offline lawan **Stockfish 19 Full** untuk Android (arm64-v8a). Dibungkus sebagai WebView tanpa server dan tanpa izin internet. Versi saat ini: **2.0.14** (`versionCode 40`).
+Aplikasi catur offline lawan **Stockfish 19 Full** untuk Android (arm64-v8a). Dibungkus sebagai WebView tanpa server dan tanpa izin internet. Versi saat ini: **2.0.15** (`versionCode 41`).
 
 ## Spesifikasi
 
@@ -11,7 +11,7 @@ Aplikasi catur offline lawan **Stockfish 19 Full** untuk Android (arm64-v8a). Di
 | MultiPV | 1 (kekuatan penuh); panah kandidat diambil dari riwayat langkah terbaik antar-kedalaman |
 | Pencarian | `go depth` adaptif 24–34 (minimal kedalaman 20+), tanpa `movetime`, early-stop berbasis stabilitas |
 | Plafon mikir | **10 detik** keras untuk semua pencarian, termasuk setelah `ponderhit` dan analisa akurasi |
-| Pembukaan | 10 langkah pertama (material lengkap): kedalaman 14–18, maks 5 detik |
+| Pembukaan | 6 langkah pertama (material lengkap): kedalaman 14–18, maks 5 detik |
 | Pondering | `go ponder` maks **60 detik** per giliran (5 detik saat pembukaan), tombol on/off; hasilnya menyemai hash, evaluasi & kandidat untuk `ponderhit` |
 | Akurasi | Rumus centipawn-loss gaya chess.com, analisa on-demand `d16, MultiPV 8` lalu kembali ke MultiPV 1 |
 
@@ -25,7 +25,7 @@ Aplikasi catur offline lawan **Stockfish 19 Full** untuk Android (arm64-v8a). Di
 
 **Aturan & antarmuka**
 - Validasi lengkap di sisi klien: legal moves, rokade, en passant, promosi (menteri/benteng/gajah/kuda), skak/skakmat/remis, pengulangan 3×, material tidak cukup, aturan 50 langkah. `bestmove` dipetakan ke langkah legal sebelum dieksekusi.
-- Status berpikir transparan tiap 250 ms: kedalaman, node, n/s, detik, dan `currmove` (termasuk saat menunggu transisi `stop → bestmove`); status `Stockfish 19 dN …` tetap tertampil setelah langkah selesai.
+- Status berpikir transparan tiap 250 ms: kedalaman, node, n/s, detik, dan `currmove` (termasuk saat menunggu transisi `stop → bestmove`); status `Stockfish 19 dN …` tetap tertampil setelah langkah selesai. Baris status tinggi tetap (teks dipangkas elipsis), sehingga tidak menggeser papan saat panjangnya berubah.
 - Papan klasik Cburnett SVG selebar layar: bidak putih berisi putih bertepi hitam, bidak hitam abu gelap `#4a4a4a` (termasuk pion & benteng), keduanya sedikit timbul. Baris **Kamu (… ) makan** dan **CPU (… ) makan** dengan latar terang menampilkan bidak lawan yang tertangkap (tahan undo, flip & restore).
 - Highlight merah menyala untuk langkah terakhir, tombol putar papan, Undo, tombol pondering, efek suara WAV offline dengan tombol mute.
 - **Riwayat & Akurasi**: 5 partai terakhir tersimpan di `localStorage`; laporan menampilkan daftar langkah serta akurasi CPU vs pemain.

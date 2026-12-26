@@ -2,6 +2,10 @@
 
 Seri 1.x memakai mesin pencarian JavaScript internal. Sejak **2.0.0**, Stockfish 19 Full adalah satu-satunya mesin CPU (worker JS lama dihapus).
 
+## 2.0.15
+- Baris status diberi tinggi tetap & satu baris per teks (elipsis) agar papan tidak naik-turun saat teks berpikir memanjang/mendek.
+- Pembukaan cepat dipangkas **10 → 6 langkah** (d14–18, maks 5 dtk); kekuatan penuh aktif mulai ply ke-6.
+
 ## 2.0.14
 - Seluruh bidak hitam (termasuk pion & benteng) diisi abu-abu gelap `#4a4a4a`, bukan hitam pekat.
 - Baris bidak yang dimakan diberi latar krem terang agar kontras dengan bidak abu-abu & putih.

@@ -140,7 +140,12 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
       !html.includes('background: #e9d7b7;')) {
     throw new Error('index.html belum memakai SVG bidak / efek timbul / latar baris dimakan terang');
   }
-  console.log('Bidak klasik SVG (putih bertepi hitam, hitam abu penuh, timbul, baris dimakan terang) OK');
+  const statusCss = html.split('.status-bar {')[1].split('}')[0];
+  if (!statusCss.includes('height: 60px') || statusCss.includes('flex-wrap: wrap') ||
+      !html.includes('text-overflow: ellipsis;')) {
+    throw new Error('Status bar belum tinggi tetap / satu baris — papan bisa naik turun');
+  }
+  console.log('Bidak klasik SVG + status bar tinggi tetap OK');
 
   // FEN & pemetaan UCI
   ev(`board = initialBoard(); turn='w'; castling={wK:true,wQ:true,bK:true,bQ:true}; ep=null; halfmove=0; fullmove=1;`);
@@ -269,19 +274,19 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   await pendingStatus;
   console.log('sfStatus transisi OK:', JSON.stringify(stIdle));
 
-  // Pembukaan: 10 langkah pertama pencarian ringan & cepat, plafon keras 10 dtk / ponder 60 dtk
+  // Pembukaan: 6 langkah pertama pencarian ringan & cepat, plafon keras 10 dtk / ponder 60 dtk
   ev(`resetGame(); playerSide='w'; cpuSide='b';`);
   const openPlan = ev('sfPlan()');
   if (!openPlan.opening || openPlan.maxDepth > 20 || openPlan.maxThinkMs > 5000 ||
       openPlan.maxThinkMs < 1000 || openPlan.ponderThinkMs !== 5000) {
     throw new Error('sfPlan pembukaan tidak ringan: ' + JSON.stringify(openPlan));
   }
-  ev(`moveHistory = new Array(9).fill(null);`);
-  if (!ev('sfPlan().opening')) throw new Error('Pembukaan harus berlaku sampai 10 langkah');
+  ev(`moveHistory = new Array(5).fill(null);`);
+  if (!ev('sfPlan().opening')) throw new Error('Pembukaan harus berlaku sampai 6 langkah');
   console.log('sfPlan pembukaan OK:', JSON.stringify(openPlan));
 
-  // Setelah 10 langkah: kedalaman tinggi + mikir 10 dtk, pondering 60 dtk (tanpa mode lama)
-  ev(`moveHistory = new Array(10).fill(null);`);
+  // Setelah 6 langkah: kedalaman tinggi + mikir 10 dtk, pondering 60 dtk (tanpa mode lama)
+  ev(`moveHistory = new Array(6).fill(null);`);
   const plan = ev('sfPlan()');
   if (plan.opening || plan.minDepth < 20 || plan.maxDepth < 24 ||
       plan.maxThinkMs !== 10000 || plan.ponderThinkMs !== 60000 ||
