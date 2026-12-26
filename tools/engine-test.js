@@ -47,7 +47,7 @@ ctx.stockfishBridge = {
         return moveLabel(promo).toLowerCase().replace('=', ''); // format UCI: f7f8q
       })()`, ctx);
       for (let d = 1; d <= maxD; d++) {
-        ctx.window.stockfishLine('info depth ' + d + ' score cp 25 nodes ' + (d * 100) + ' pv ' + best);
+        ctx.window.stockfishLine('info depth ' + d + ' score cp 25 nodes ' + (d * 100) + ' nps 100000 time 1 pv ' + best);
       }
       ctx.window.stockfishLine('bestmove ' + best);
     }
@@ -137,7 +137,7 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   ctx.stockfishBridge.uci = cmd => {
     cmds.push(cmd);
     if (respond && cmd.indexOf('go depth ') === 0) {
-      ctx.window.stockfishLine('info depth 1 score cp 10 nodes 100 pv ' + legalBest);
+      ctx.window.stockfishLine('info depth 1 score cp 10 nodes 100 nps 120000 time 1 pv ' + legalBest);
       ctx.window.stockfishLine('bestmove ' + legalBest);
     }
   };
@@ -170,7 +170,8 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   respond = true;
   ctx.window.stockfishLine('info depth 24 score cp 40 nodes 2311268 pv e5d4');
   ctx.window.stockfishLine('bestmove e5d4');
-  // startSearch sudah dikirim saat bestmove basi dibuang
+  await new Promise(r => setImmediate(r)); // prev.then(begin) berjalan sebagai microtask
+  // startSearch dikirim setelah bestmove pencarian lama menutup promise
   if (!cmds.some(c => c.indexOf('position fen ' + fenB) === 0)) {
     throw new Error('Pencarian baru tidak dimulai setelah bestmove basi dibuang');
   }
@@ -179,8 +180,27 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   if (!r2 || r2.uci === 'e5d4' || r2.fen !== fenB || !ev(`uciToMove('${r2.uci}')`)) {
     throw new Error('bestmove basi bocor ke pencarian baru: ' + JSON.stringify(r2));
   }
+  // sfCancel saat idle tidak boleh mengunci pencarian berikutnya (akar masalah stuck)
+  ev('sfCancel()');
+  const cmdsBefore = cmds.length;
+  const pAfter = ev(`sfSearch('${fenB}',{maxDepth:20,minDepth:18,minThinkMs:100,softMs:200},null)`);
+  if (!cmds.slice(cmdsBefore).some(c => c.indexOf('position fen ' + fenB) === 0)) {
+    throw new Error('sfCancel saat idle menghalangi pencarian berikutnya');
+  }
+  const rAfter = await pAfter;
+  if (!rAfter || !ev(`uciToMove('${rAfter.uci}')`)) throw new Error('Pencarian setelah idle cancel gagal');
   ctx.stockfishBridge.uci = origUci;
-  console.log('Stop/bestmove barrier OK:', r2.uci, 'untuk', fenB);
+  console.log('Serialisasi stop/bestmove + idle cancel OK:', r2.uci, '|', rAfter.uci, 'untuk', fenB);
+
+  // Status progres langsung (sfLive) melaporkan kedalaman/node/nps saat mencari
+  ev(`resetGame(); playerSide='b'; cpuSide='w';`);
+  const live = ev(`(()=>{ let snap=null; const pr=sfSearch(boardToFen(),{maxDepth:20,minDepth:18,minThinkMs:100,softMs:200},()=>{snap=sfLive();},null);
+    return pr.then(()=>snap); })()`);
+  const liveSnap = await live;
+  if (!liveSnap || !liveSnap.depth || !liveSnap.nodes || !liveSnap.nps) {
+    throw new Error('sfLive tidak melaporkan progres: ' + JSON.stringify(liveSnap));
+  }
+  console.log('sfLive OK:', JSON.stringify(liveSnap));
 
   console.log('SEMUA TEST LULUS');
 })().catch(e => { console.error(e); process.exit(1); });

@@ -211,7 +211,7 @@ function drawThinkingArrows(){
   // koordinat tampilan mengikuti orientasi papan (viewSide)
   const vx = c => (viewSide==='w' ? c : 7-c) * 100 + 50;
   const vy = r => (viewSide==='w' ? r : 7-r) * 100 + 50;
-  thinkingArrows.slice(0,3).forEach((cand, idx)=>{
+  thinkingArrows.slice(0,4).forEach((cand, idx)=>{
     const m = cand.m;
     const x1 = vx(m.from.c), y1 = vy(m.from.r);
     const x2 = vx(m.to.c), y2 = vy(m.to.r);
@@ -224,7 +224,7 @@ function drawThinkingArrows(){
       stroke: best ? '#00e676' : '#ffca28',
       'stroke-width': best ? 15 : 10,
       'stroke-linecap': 'round',
-      opacity: best ? 0.9 : (idx===1 ? 0.55 : 0.35),
+      opacity: best ? 0.9 : (idx===1 ? 0.55 : idx===2 ? 0.35 : 0.22),
       'marker-end': best ? 'url(#headBest)' : 'url(#headAlt)'
     }));
   });
@@ -234,13 +234,10 @@ function moveLabel(m){
 }
 function setThinkingArrows(cands, info){
   thinkingArrows = cands || [];
-  if(info && info.depth){
-    const label = moveLabel(info.best || (thinkingArrows[0] && thinkingArrows[0].m));
-    const prog = info.done != null ? ' (' + info.done + '/' + info.total + ')' : '';
-    const stats = info.ms != null ? ' · ' + info.ms + 'ms · ' + info.nodes + 'n' : '';
-    thinkingEl.textContent = 'CPU d' + info.depth + prog + ' - ' + label + stats;
-  }
-  render(); // render highlight kotak + panah di papan
+  render(); // render highlight kotak + panah di papan; status ditangani ticker sfLive()
+}
+function fmtCount(n){
+  return String(Math.round(n || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
 function clearThinking(){
   thinkingArrows = [];
@@ -444,23 +441,34 @@ async function cpuMove(token){
       best: cands[0] && cands[0].m
     });
   };
-  const onProgress = prog=>{
-    if(myToken !== gameToken) return;
-    thinkingEl.textContent = 'Stockfish 19 berpikir... d' + prog.depth + ' · ' + prog.uci.toUpperCase();
-  };
+  // Status progres ditinjau tiap 250ms dari sfLive(): tetap menampilkan kedalaman,
+  // node, kecepatan (n/s) dan waktu walau baris info Stockfish datang jarang.
+  const ticker = setInterval(()=>{
+    if(myToken !== gameToken){ clearInterval(ticker); return; }
+    const live = sfLive();
+    if(!live){ thinkingEl.textContent = 'Stockfish 19 menyiapkan analisa...'; return; }
+    let s = 'Stockfish 19 berpikir · d' + live.depth + ' · ' + fmtCount(live.nodes) + 'n' +
+      ' · ' + (live.nps ? fmtCount(Math.round(live.nps/1000)) + 'k n/s' : 'menghitung...') +
+      ' · ' + (live.ms/1000).toFixed(1) + 'dtk';
+    if(live.currmove) s += ' · cek ' + live.currmove.toUpperCase();
+    if(live.stopping) s += ' · menyelesaikan...';
+    thinkingEl.textContent = s;
+  }, 250);
   let res = null;
-  for(let attempt=0; attempt<3 && !res; attempt++){
-    if(myToken !== gameToken || boardToFen() !== fen) return;
-    if(attempt>0){
-      thinkingEl.textContent = 'Mengulang Stockfish 19...';
-      if(!(await sfWaitReady(10000)) || myToken !== gameToken) return;
+  try{
+    for(let attempt=0; attempt<3 && !res; attempt++){
+      if(myToken !== gameToken || boardToFen() !== fen) return;
+      if(attempt>0){
+        thinkingEl.textContent = 'Mengulang Stockfish 19...';
+        if(!(await sfWaitReady(10000)) || myToken !== gameToken) return;
+      }
+      thinkingEl.textContent = 'Stockfish 19 berpikir...';
+      const r = await sfSearch(fen, plan, onInfo);
+      // bestmove basi dari posisi sebelumnya (stop belum sempat menghasilkan bestmove)
+      if(r && r.fen && r.fen !== fen) continue;
+      res = r;
     }
-    thinkingEl.textContent = 'Stockfish 19 berpikir...';
-    const r = await sfSearch(fen, plan, onInfo, onProgress);
-    // bestmove basi dari posisi sebelumnya (stop belum sempat menghasilkan bestmove)
-    if(r && r.fen && r.fen !== fen) continue;
-    res = r;
-  }
+  } finally { clearInterval(ticker); }
   if(myToken !== gameToken || !res) return;
   const m = uciToMove(res.uci);
   if(!m){
