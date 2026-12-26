@@ -19,7 +19,7 @@
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   body {
-    margin: 0; padding: 10px 10px 20px;
+    margin: 0; padding: 6px 0 16px;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
     background: var(--bg); color: var(--text);
     display: flex; flex-direction: column; align-items: center; min-height: 100vh;
@@ -30,10 +30,10 @@
     width: 42px; padding: 6px 0; font-size: 18px; background: #333;
     border: 1px solid #444; border-radius: 8px; cursor: pointer;
   }
-  .wrap { width: 100%; max-width: 480px; }
+  .wrap { width: 100%; max-width: none; }
   .status-bar {
     background: var(--panel); border-radius: 10px; padding: 10px 12px;
-    margin-bottom: 10px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    margin: 0 6px 10px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
     gap: 4px 8px; font-size: 14px; min-height: 44px;
   }
   #status { font-weight: 600; line-height: 1.3; }
@@ -68,16 +68,16 @@
     width: 100%; height: 100%; background: transparent; border-radius: 0;
     box-shadow: inset 0 0 0 6px var(--capture);
   }
-  .piece { line-height: 1; pointer-events: none; }
-  .piece.w { color: #fff; }
-  .piece.b { color: #000; }
+  .piece { display: block; width: 94%; height: 94%; pointer-events: none; }
+  .piece.w { filter: drop-shadow(0 2px 1px rgba(0,0,0,0.5)); }
+  .piece.b { filter: drop-shadow(0 2px 1px rgba(0,0,0,0.32)); }
   .coords { position: absolute; font-size: 10px; font-weight: 700; opacity: 0.7; pointer-events: none; }
   .coords.file { bottom: 2px; right: 3px; }
   .coords.rank { top: 2px; left: 3px; }
   .sq.light .coords { color: var(--dark); }
   .sq.dark .coords { color: var(--light); }
   .controls {
-    margin-top: 10px; background: var(--panel); border-radius: 10px; padding: 10px 12px;
+    margin: 10px 6px 0; background: var(--panel); border-radius: 10px; padding: 10px 12px;
     display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: end;
   }
   label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
@@ -101,11 +101,11 @@
   .promo-box p { margin: 0 0 10px; font-weight: 600; }
   .promo-choices { display: flex; gap: 8px; }
   .promo-choices button {
-    width: 56px; height: 56px; font-size: 34px; padding: 0; background: #444;
+    width: 56px; height: 56px; padding: 0; background: #444;
     border-radius: 10px; border: 2px solid #666;
+    display: flex; align-items: center; justify-content: center;
   }
-  .promo-choices button.w { color: #fff; }
-  .promo-choices button.b { color: #000; }
+  .promo-choices button .piece { width: 82%; height: 82%; }
   .report-box { width: min(92vw, 420px); max-height: 82vh; overflow-y: auto; text-align: left; }
   .report-box p { text-align: center; }
   #reportBody { font-size: 13px; line-height: 1.5; margin-bottom: 10px; max-height: 58vh; overflow-y: auto; }
@@ -298,10 +298,11 @@ function render(){
 
       const p = board[r][c];
       if(p){
-        const span=document.createElement('span');
-        span.className='piece ' + (p[0]==='w'?'w':'b');
-        span.textContent = PIECES[p] || '?';
-        sq.appendChild(span);
+        const img=document.createElement('img');
+        img.className='piece ' + (p[0]==='w'?'w':'b');
+        img.src = 'pieces/' + p + '.svg';
+        img.alt = '';
+        sq.appendChild(img);
       }
 
       // coords
@@ -360,7 +361,11 @@ function showPromotion(moves){
   ['q','r','b','n'].forEach(pr=>{
     const btn=document.createElement('button');
     btn.className = color;
-    btn.textContent = PIECES[color + pr.toUpperCase()];
+    const img=document.createElement('img');
+    img.className = 'piece ' + color;
+    img.src = 'pieces/' + color + pr.toUpperCase() + '.svg';
+    img.alt = '';
+    btn.appendChild(img);
     btn.addEventListener('click', ()=>{
       const m = pendingPromo.find(x=>x.promo===pr);
       modal.classList.remove('show');
@@ -437,6 +442,15 @@ function sfPlan(){
   }
   const ph = Math.min(1, phase/24); // 0 = endgame, 1 = pembukaan
   const checked = inCheck(board, turn);
+  // Pembukaan (langkah awal, material masih lengkap): cukup kedalaman ringan & cepat,
+  // tidak perlu analisa mendalam; kekuatan penuh mulai setelah fase pembukaan.
+  if(moveHistory.length < 12 && ph >= 0.8){
+    const max = checked ? 20 : 18;
+    return {
+      minDepth: 14, maxDepth: max,
+      minThinkMs: 600, softMs: 1500, maxThinkMs: 5000, opening: true
+    };
+  }
   let max = Math.round(26 + 4*ph + (checked?1:0) + Math.min(2, Math.floor(captures/4)));
   if(legal.length <= 2) max = 30;   // langkah terpaksa: murah, dalami
   max = Math.max(24, Math.min(34, max));
@@ -482,7 +496,8 @@ function startPonder(expectedUci, ponderFen, baseFen){
   lastPonderPred = {baseFen: baseFen || boardToFen(), uci: expectedUci, fen: ponderFen};
   stopPonderTicker();
   thinkingEl.textContent = 'Stockfish 19 pondering...';
-  sfPonder(ponderFen, {maxThinkMs: 20000, maxDepth: 34}, expectedUci);
+  const pplan = sfPlan();
+  sfPonder(ponderFen, {maxThinkMs: pplan.maxThinkMs || 20000, maxDepth: pplan.maxDepth || 28}, expectedUci);
   ponderTicker = setInterval(()=>{
     const l = sfPonderLive();
     if(!l){ stopPonderTicker(); if(turn===playerSide && ponderEnabled) thinkingEl.textContent=''; return; }
@@ -636,16 +651,32 @@ async function cpuMove(token){
   };
   // Status progres ditinjau tiap 250ms dari sfLive(): tetap menampilkan kedalaman,
   // node, kecepatan (n/s) dan waktu walau baris info Stockfish datang jarang.
+  // Saat menunggu 'stop'→'bestmove' (ponder meleset / pembatalan), sfStatus()
+  // menjelaskan transisinya sambil tetap menampilkan angka & waktu yang bergerak.
+  const fmtProg = (depth, nodes, nps, ms, note) => {
+    let s = 'Stockfish 19 ' + (note === 'berpikir' ? 'berpikir · d' : '· d') + depth +
+      ' · ' + fmtCount(nodes) + 'n' +
+      ' · ' + (nps ? fmtCount(Math.round(nps/1000)) + 'k n/s' : 'menghitung...') +
+      ' · ' + (ms/1000).toFixed(1) + 'dtk';
+    if(note && note !== 'berpikir') s += ' · ' + note;
+    return s;
+  };
   const ticker = setInterval(()=>{
     if(myToken !== gameToken){ clearInterval(ticker); return; }
     const live = sfLive();
-    if(!live){ thinkingEl.textContent = 'Stockfish 19 menyiapkan analisa...'; return; }
-    let s = 'Stockfish 19 berpikir · d' + live.depth + ' · ' + fmtCount(live.nodes) + 'n' +
-      ' · ' + (live.nps ? fmtCount(Math.round(live.nps/1000)) + 'k n/s' : 'menghitung...') +
-      ' · ' + (live.ms/1000).toFixed(1) + 'dtk';
-    if(live.currmove) s += ' · cek ' + live.currmove.toUpperCase();
-    if(live.stopping) s += ' · menyelesaikan...';
-    thinkingEl.textContent = s;
+    if(live){
+      let s = fmtProg(live.depth, live.nodes, live.nps, live.ms, 'berpikir');
+      if(live.currmove) s += ' · cek ' + live.currmove.toUpperCase();
+      if(live.stopping) s += ' · menyelesaikan...';
+      thinkingEl.textContent = s;
+      return;
+    }
+    const st = sfStatus();
+    const note = st.phase === 'cancelling' ? 'menghentikan analisa lama'
+      : st.phase === 'stopping' ? 'menyelesaikan analisa'
+      : st.phase === 'ponder' ? 'pondering'
+      : sfIsReady() ? 'menyiapkan posisi' : 'memuat mesin';
+    thinkingEl.textContent = fmtProg(st.depth, st.nodes, st.nps, st.ms, note);
   }, 250);
   let res = null;
   try{

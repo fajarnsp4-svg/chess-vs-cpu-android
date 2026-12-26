@@ -232,6 +232,26 @@
     };
   };
 
+  // Snapshot status saat belum ada pencarian aktif (menunggu 'bestmove' dari 'stop',
+  // transisi antrean UCI, atau mesin masih memuat): dipakai UI supaya baris status
+  // tetap menampilkan progres & waktu yang bergerak, bukan pesan statis yang tampak macet.
+  window.sfStatus = function () {
+    const p = sf.pending;
+    const l = sf.latest;
+    let phase = 'idle';
+    if (p) {
+      phase = p.cancelled ? 'cancelling' : p.stopSent ? 'stopping'
+        : p.ponder ? 'ponder' : 'searching';
+    }
+    return {
+      phase: phase,
+      depth: sf.bestDepth,
+      nodes: l ? l.nodes : 0,
+      nps: l ? l.nps : 0,
+      ms: p ? Math.round(now() - p.t0) : 0
+    };
+  };
+
   // Snapshot progres langsung untuk status UI (tetap bergerak walau baris info jarang)
   window.sfLive = function () {
     const p = sf.pending;

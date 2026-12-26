@@ -119,11 +119,23 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   console.log('kiwipete perft:', kp1, kp2);
   if (kp1 !== 48 || kp2 !== 2039) throw new Error('kiwipete perft mismatch');
 
-  // Bidak putih & hitam sama-sama glyph solid (tengah tidak bolong)
-  if (!ev('PIECES.wK === PIECES.bK && PIECES.wP === PIECES.bP && PIECES.wK.codePointAt(0) === 0x265A')) {
-    throw new Error('Glyph bidak putih masih berongga');
+  // Set bidak klasik (Cburnett SVG): putih isi #fff + tepi hitam, hitam isi #000,
+  // keduanya sedikit timbul lewat drop-shadow
+  const fs = require('fs');
+  const path = require('path');
+  const dir = path.join(__dirname, '..', 'app', 'src', 'main', 'assets', 'pieces');
+  for (const c of ['w', 'b']) for (const p of ['K', 'Q', 'R', 'B', 'N', 'P']) {
+    const svg = fs.readFileSync(path.join(dir, c + p + '.svg'), 'utf8');
+    if (!svg.includes('<svg') || !svg.includes('stroke="#000"')) throw new Error('SVG bidak invalid: ' + c + p);
+    if (c === 'w' && !svg.includes('fill="#fff"')) throw new Error('Bidak putih tanpa isi putih: ' + p);
+    if (c === 'b' && (svg.includes('fill="#fff"') || !svg.includes('stroke="#000"'))) {
+      throw new Error('Bidak hitam tidak murni hitam: ' + p);
+    }
   }
-  console.log('Glyph bidak solid OK');
+  if (!html.includes('pieces/\' + p + \'.svg') || !html.includes('drop-shadow(')) {
+    throw new Error('index.html belum memakai SVG bidak / efek timbul');
+  }
+  console.log('Bidak klasik SVG (putih bertepi hitam, hitam solid, timbul) OK');
 
   // FEN & pemetaan UCI
   ev(`board = initialBoard(); turn='w'; castling={wK:true,wQ:true,bK:true,bQ:true}; ep=null; halfmove=0; fullmove=1;`);
@@ -235,9 +247,33 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
     throw new Error('sfLive tidak melaporkan progres: ' + JSON.stringify(liveSnap));
   }
   console.log('sfLive OK:', JSON.stringify(liveSnap));
+  if (html.includes('Stockfish 19 menyiapkan analisa...') || ev('typeof sfStatus') !== 'function') {
+    throw new Error('Status transisi UCI belum diperbaiki');
+  }
+  const stIdle = ev('sfStatus()');
+  if (!stIdle || typeof stIdle.phase !== 'string' || typeof stIdle.ms !== 'number') {
+    throw new Error('sfStatus tidak valid: ' + JSON.stringify(stIdle));
+  }
+  const statusUci = ctx.stockfishBridge.uci;
+  ctx.stockfishBridge.uci = () => {}; // tahan bestmove supaya status 'cancelling' teramati
+  const pendingStatus = ev(`sfSearch('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',{maxDepth:20,minDepth:18,minThinkMs:100,softMs:200},null)`);
+  ev('sfCancel()');
+  if (ev('sfStatus().phase') !== 'cancelling') throw new Error('sfStatus tidak mendeteksi pembatalan');
+  ctx.stockfishBridge.uci = statusUci;
+  ctx.window.stockfishLine('bestmove a2a3');
+  await pendingStatus;
+  console.log('sfStatus transisi OK:', JSON.stringify(stIdle));
 
-  // Rencana kedalaman tinggi + plafon keras 20 dtk (tanpa opsi 120 dtk)
+  // Pembukaan: pencarian ringan & cepat (tidak berpikir mendalam), plafon keras 20 dtk
   ev(`resetGame(); playerSide='w'; cpuSide='b';`);
+  const openPlan = ev('sfPlan()');
+  if (!openPlan.opening || openPlan.maxDepth > 20 || openPlan.maxThinkMs > 5000 || openPlan.maxThinkMs < 1000) {
+    throw new Error('sfPlan pembukaan tidak ringan: ' + JSON.stringify(openPlan));
+  }
+  console.log('sfPlan pembukaan OK:', JSON.stringify(openPlan));
+
+  // Setelah pembukaan: kedalaman tinggi + plafon keras 20 dtk (tanpa opsi 120 dtk)
+  ev(`moveHistory = new Array(12).fill(null);`);
   const plan = ev('sfPlan()');
   if (plan.minDepth < 20 || plan.maxDepth < 24 || plan.maxThinkMs !== 20000) {
     throw new Error('sfPlan tidak memenuhi target akurasi / plafon: ' + JSON.stringify(plan));

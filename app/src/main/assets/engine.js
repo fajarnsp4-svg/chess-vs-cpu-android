@@ -1,10 +1,4 @@
 /* ===== Chess engine (shared by main thread + Web Workers) ===== */
-// Bidak putih & hitam sama-sama memakai glyph solid (tengah tidak bolong);
-// warna/tepi membedakan kedua sisi lewat CSS .piece.w / .piece.b.
-const PIECES = {
-  wK:'\u265A', wQ:'\u265B', wR:'\u265C', wB:'\u265D', wN:'\u265E', wP:'\u265F',
-  bK:'\u265A', bQ:'\u265B', bR:'\u265C', bB:'\u265D', bN:'\u265E', bP:'\u265F'
-};
 let board, turn, castling, ep, halfmove, fullmove;
 let selected = null, legalForSelected = [], lastMove = null, prevCpuMove = null;
 let gameOver = false, playerSide = 'w', cpuSide = 'b', viewSide = 'w';
