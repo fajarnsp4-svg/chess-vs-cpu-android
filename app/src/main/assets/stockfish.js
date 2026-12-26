@@ -279,11 +279,22 @@
     };
   };
 
-  window.sfCandidates = function () {
+  // UCI kandidat mentah (untuk memetakan panah pada posisi prediksi ponder)
+  window.sfHistoryUcis = function () {
+    return sf.history.map(h => h.uci);
+  };
+
+  // pos opsional = {board,turn,castling,ep,halfmove,fullmove}; dipakai bila kandidat
+  // berasal dari posisi lain (mis. hasil ponder pada posisi prediksi pemain)
+  window.sfCandidates = function (pos) {
     const out = [];
+    const legal = pos && pos.board ? window.legalMoves(pos.board, pos.turn, pos) : null;
     for (const h of sf.history) {
       if (out.some(x => x.uci === h.uci)) continue;
-      const m = window.uciToMove(h.uci);
+      const uci = String(h.uci || '').toLowerCase().replace('=', '');
+      const m = legal
+        ? legal.find(x => window.moveLabel(x).toLowerCase().replace('=', '') === uci)
+        : window.uciToMove(h.uci);
       if (m) out.push({ m: m, val: scoreCp(h) });
       if (out.length >= 4) break;
     }

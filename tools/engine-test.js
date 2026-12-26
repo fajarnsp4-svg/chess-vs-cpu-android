@@ -13,7 +13,11 @@ function makeEl(id) {
     selectedIndex: 0, options: [], dataset: {},
     style: { setProperty() {} }, classList: { add() {}, remove() {} },
     listeners: {}, addEventListener(ev, fn) { (this.listeners[ev] = fn); },
-    appendChild() {}, removeChild() {}, setAttribute() {}, querySelectorAll() { return []; },
+    appendChild(c) { this.children.push(c); },
+    removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); },
+    setAttribute(k, v) { (this.attrs || (this.attrs = {}))[k] = v; },
+    getAttribute(k) { return this.attrs ? this.attrs[k] : undefined; },
+    querySelectorAll() { return []; },
     firstChild: null, tagName: '', children: [], scrollTop: 0, scrollHeight: 0
   };
 }
@@ -47,6 +51,28 @@ function mockBest(){
     return moveLabel(promo).toLowerCase().replace('=', ''); // format UCI: f7f8q
   })()`, ctx);
 }
+function mockBestForFen(fen){
+  if (!fen) return mockBest();
+  const p = fen.split(' '), cr = p[2];
+  const b = p[0].split('/').map(row => {
+    const out = [];
+    for (const ch of row) {
+      if (/\d/.test(ch)) for (let i = 0; i < +ch; i++) out.push(null);
+      else out.push((ch === ch.toUpperCase() ? 'w' : 'b') + ch.toUpperCase());
+    }
+    return out;
+  });
+  const st = {
+    castling: { wK: cr.includes('K'), wQ: cr.includes('Q'), bK: cr.includes('k'), bQ: cr.includes('q') },
+    ep: p[3] === '-' ? null : { r: 8 - parseInt(p[3][1], 10), c: p[3].charCodeAt(0) - 97 },
+    halfmove: parseInt(p[4] || '0', 10), fullmove: parseInt(p[5] || '1', 10)
+  };
+  return vm.runInContext(`(()=>{
+    const all = legalMoves(${JSON.stringify(b)}, '${p[1]}', ${JSON.stringify(st)});
+    const promo = all.find(m => m.promo === 'q') || all[0];
+    return moveLabel(promo).toLowerCase().replace('=', '');
+  })()`, ctx);
+}
 function mockInfo(maxD, best){
   for (let d = 1; d <= maxD; d++) {
     ctx.window.stockfishLine('info depth ' + d + ' score cp 25 nodes ' + (d * 100) + ' nps 100000 time 1 pv ' + best);
@@ -60,13 +86,13 @@ ctx.stockfishBridge = {
     if (cmd.indexOf('position fen ') === 0) lastFen = cmd.slice('position fen '.length);
     if (cmd === 'go ponder') {
       mockActive = true;
-      mockInfo(3, mockBest()); // ponder berjalan tanpa bestmove sampai ponderhit/stop
+      mockInfo(3, mockBestForFen(lastFen)); // ponder berjalan tanpa bestmove sampai ponderhit/stop
       return;
     }
     if (cmd === 'ponderhit' || cmd === 'stop') {
       if (!mockActive) return;
       mockActive = false;
-      const best = mockBest();
+      const best = mockBestForFen(lastFen);
       mockInfo(30, best);
       ctx.window.stockfishLine('bestmove ' + best);
       return;
@@ -74,7 +100,7 @@ ctx.stockfishBridge = {
     if (cmd.indexOf('go depth ') === 0) {
       mockActive = true;
       const maxD = parseInt(cmd.split(' ')[2], 10);
-      const best = mockBest();
+      const best = mockBestForFen(lastFen);
       mockInfo(maxD, best);
       mockActive = false;
       ctx.window.stockfishLine('bestmove ' + best);
@@ -372,7 +398,7 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   if (ev('sfLive()') !== null || !ev('sfPonderLive()')) {
     throw new Error('sfLive/sfPonderLive salah saat pondering');
   }
-  if (!ev('sfCandidates().length')) {
+  if (!ev('sfCandidates(ponderStateAfter("e2e4")).length')) {
     throw new Error('Hasil ponder tidak mengisi kandidat/panah');
   }
   let hitResolved = false;
@@ -384,15 +410,25 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
     throw new Error('ponderhit gagal melanjutkan pencarian: ' + JSON.stringify(hitRes));
   }
   console.log('sfPonder / ponderhit OK: depth', hitRes.depth,
-    '| kandidat ponder', ev('sfCandidates().length'), '| fen', hitRes.fen);
+    '| kandidat ponder', ev('sfCandidates(ponderStateAfter("e2e4")).length'), '| fen', hitRes.fen);
 
-  // Integrasi: startPonder → langkah pemain cocok → doPlayerMove langsung memakai ponderhit
+  // Integrasi: startPonder → panah biru prediksi → langkah pemain cocok → doPlayerMove memakai ponderhit
   ev(`resetGame(); playerSide='w'; cpuSide='b';`);
   ev(`(()=>{ const b0=boardToFen(); startPonder('e2e4', fenAfterUci('e2e4'), b0); })()`);
+  if (!ev('thinkingArrowsPonder') || !ev('ponderPosition') || !ev('sfHistoryUcis().length') || !ev('thinkingArrows.length')) {
+    throw new Error('Panah pondering tidak terisi dari kandidat posisi prediksi');
+  }
+  const pLines = ev("document.getElementById('arrowLayer').children.filter(c=>c.getAttribute('stroke-dasharray')).length");
+  if (pLines !== 1) throw new Error('Panah pondering harus putus-putus biru, dapat ' + pLines);
+  const pPred = ev("moveLabel(ponderPosition.predictedMove)");
+  if (pPred !== 'e2e4') throw new Error('Langkah prediksi ponder salah: ' + pPred);
   ev(`doPlayerMove(uciToMove('e2e4'))`);
+  if (ev('thinkingArrowsPonder') || ev('ponderPosition')) {
+    throw new Error('Panah pondering belum dibersihkan setelah langkah pemain');
+  }
   const hit2 = await ev('ponderHit.promise');
   if (!hit2 || hit2.fen !== ponderFen) throw new Error('doPlayerMove tidak memakai hasil ponderhit');
-  console.log('doPlayerMove ponderhit OK');
+  console.log('doPlayerMove ponderhit + panah pondering OK');
 
   // Bidak yang dimakan tiap sisi tampil di baris pemain/CPU & ikut undo
   ev(`resetGame(); playerSide='w'; cpuSide='b';

@@ -62,6 +62,9 @@
   .sq.last { box-shadow: inset 0 0 0 5px #ff3b30, inset 0 0 20px rgba(255,59,48,0.6); }
   .sq.thinking-from { box-shadow: inset 0 0 0 5px #ff9800, inset 0 0 22px rgba(255,152,0,0.65); animation: thinkPulse 0.9s ease-in-out infinite; }
   .sq.thinking-to { box-shadow: inset 0 0 0 5px #00e676, inset 0 0 22px rgba(0,230,118,0.6); animation: thinkPulse 0.9s ease-in-out infinite; }
+  /* Langkah pemain yang diprediksi saat pondering (biru statis, tanpa pulse) */
+  .sq.ponder-from { box-shadow: inset 0 0 0 4px rgba(100,181,246,0.8); }
+  .sq.ponder-to { box-shadow: inset 0 0 0 5px #64b5f6; }
   @keyframes thinkPulse { 0%,100% { filter: brightness(1); } 50% { filter: brightness(1.22); } }
   #arrowLayer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 5; }
   .sq.check { background: radial-gradient(ellipse at center, #ff0000 0%, rgba(255,0,0,0.5) 40%, transparent 75%) , var(--sqbg); }
@@ -153,6 +156,9 @@
         <marker id="headAlt" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
           <path d="M0,0 L8,4 L0,8 z" fill="#ffca28"/>
         </marker>
+        <marker id="headPonder" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+          <path d="M0,0 L8,4 L0,8 z" fill="#64b5f6"/>
+        </marker>
       </defs>
     </svg>
     <div id="promoModal" class="promo-modal">
@@ -235,6 +241,9 @@ const statusEl = document.getElementById('status');
 const thinkingEl = document.getElementById('thinking');
 const arrowLayer = document.getElementById('arrowLayer');
 let thinkingArrows = []; // [{m, val}] kandidat yang sedang dipertimbangkan CPU
+let thinkingArrowsPonder = false; // true = panah prediksi ponder (biru putus-putus)
+let ponderPosition = null;        // posisi setelah langkah pemain yang diprediksi
+let ponderArrowsSig = '';
 function svgEl(tag, attrs){
   const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
   for(const k in attrs) e.setAttribute(k, attrs[k]);
@@ -247,6 +256,7 @@ function drawThinkingArrows(){
   // koordinat tampilan mengikuti orientasi papan (viewSide)
   const vx = c => (viewSide==='w' ? c : 7-c) * 100 + 50;
   const vy = r => (viewSide==='w' ? r : 7-r) * 100 + 50;
+  const ponder = thinkingArrowsPonder;
   thinkingArrows.slice(0,4).forEach((cand, idx)=>{
     const m = cand.m;
     const x1 = vx(m.from.c), y1 = vy(m.from.r);
@@ -255,14 +265,16 @@ function drawThinkingArrows(){
     const dx = x2-x1, dy = y2-y1, len = Math.hypot(dx,dy) || 1;
     const sx = x1 + dx/len*28, sy = y1 + dy/len*28;
     const ex = x2 - dx/len*30, ey = y2 - dy/len*30;
-    arrowLayer.appendChild(svgEl('line', {
+    const attrs = {
       x1:sx, y1:sy, x2:ex, y2:ey,
-      stroke: best ? '#00e676' : '#ffca28',
-      'stroke-width': best ? 15 : 10,
+      stroke: ponder ? (best ? '#64b5f6' : '#90caf9') : (best ? '#00e676' : '#ffca28'),
+      'stroke-width': ponder ? (best ? 12 : 8) : (best ? 15 : 10),
       'stroke-linecap': 'round',
-      opacity: best ? 0.9 : (idx===1 ? 0.55 : idx===2 ? 0.35 : 0.22),
-      'marker-end': best ? 'url(#headBest)' : 'url(#headAlt)'
-    }));
+      opacity: best ? (ponder ? 0.8 : 0.9) : (idx===1 ? (ponder?0.5:0.55) : idx===2 ? 0.35 : 0.22),
+      'marker-end': ponder ? 'url(#headPonder)' : (best ? 'url(#headBest)' : 'url(#headAlt)')
+    };
+    if(ponder) attrs['stroke-dasharray'] = '9 6';
+    arrowLayer.appendChild(svgEl('line', attrs));
   });
 }
 function moveLabel(m){
@@ -270,16 +282,40 @@ function moveLabel(m){
 }
 function setThinkingArrows(cands, info){
   thinkingArrows = cands || [];
+  thinkingArrowsPonder = false;
+  ponderArrowsSig = '';
   render(); // render highlight kotak + panah di papan; status ditangani ticker sfLive()
+}
+// Panah pondering dipetakan pada posisi hasil prediksi langkah pemain, bukan papan saat ini
+function setPonderArrows(){
+  if(!thinkingArrowsPonder || !ponderPosition || typeof sfHistoryUcis !== 'function') return;
+  const legal = legalMoves(ponderPosition.board, ponderPosition.turn, ponderPosition);
+  const out = [], seen = {};
+  for(const uci of sfHistoryUcis()){
+    const target = String(uci || '').toLowerCase().replace('=','').replace(/^0000$/,'');
+    if(!target || seen[target]) continue;
+    const m = legal.find(x => moveLabel(x).toLowerCase().replace('=','') === target);
+    if(m){ seen[target] = 1; out.push({m, val:0}); }
+    if(out.length >= 4) break;
+  }
+  const sig = Object.keys(seen).join(',');
+  if(sig === ponderArrowsSig) return;
+  ponderArrowsSig = sig;
+  thinkingArrows = out;
+  render();
 }
 function fmtCount(n){
   return String(Math.round(n || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
 function clearThinking(){
   thinkingArrows = [];
+  thinkingArrowsPonder = false;
+  ponderPosition = null;
+  ponderArrowsSig = '';
   drawThinkingArrows();
   // hapus highlight kotak dari render terakhir
-  for(const sq of boardEl.querySelectorAll('.thinking-from,.thinking-to')) sq.classList.remove('thinking-from','thinking-to');
+  for(const sq of boardEl.querySelectorAll('.thinking-from,.thinking-to,.ponder-from,.ponder-to'))
+    sq.classList.remove('thinking-from','thinking-to','ponder-from','ponder-to');
 }
 
 // Bidak yang pernah dimakan tiap sisi, dihitung dari selisih material antar posisi
@@ -338,10 +374,18 @@ function render(){
       if(lastMove && ((lastMove.from.r===r && lastMove.from.c===c) || (lastMove.to.r===r && lastMove.to.c===c))) sq.classList.add('last');
       if(selected && selected.r===r && selected.c===c) sq.classList.add('selected');
       if(kingInCheck && kingInCheck.r===r && kingInCheck.c===c) sq.classList.add('check');
-      const bestCand = thinkingArrows[0] && thinkingArrows[0].m;
-      if(bestCand){
-        if(bestCand.from.r===r && bestCand.from.c===c) sq.classList.add('thinking-from');
-        if(bestCand.to.r===r && bestCand.to.c===c) sq.classList.add('thinking-to');
+      if(thinkingArrowsPonder){
+        const pm = ponderPosition && ponderPosition.predictedMove;
+        if(pm){
+          if(pm.from.r===r && pm.from.c===c) sq.classList.add('ponder-from');
+          if(pm.to.r===r && pm.to.c===c) sq.classList.add('ponder-to');
+        }
+      }else{
+        const bestCand = thinkingArrows[0] && thinkingArrows[0].m;
+        if(bestCand){
+          if(bestCand.from.r===r && bestCand.from.c===c) sq.classList.add('thinking-from');
+          if(bestCand.to.r===r && bestCand.to.c===c) sq.classList.add('thinking-to');
+        }
       }
 
       const lm = legal.find(m=>m.to.r===r && m.to.c===c);
@@ -439,6 +483,7 @@ function doPlayerMove(m){
   const uci = moveLabel(m).toLowerCase().replace('=', '');
   const match = ponderEnabled && sfPonderMatch(uci);
   stopPonderTicker();
+  clearThinking(); // panah prediksi ponder tak lagi relevan setelah langkah pemain masuk
   moveHistory.push(cloneState());
   applyMove(m);
   recordMove(fenBefore, uci, mover, null, 0, 0);
@@ -527,7 +572,7 @@ function stopPonderTicker(){
   if(ponderTicker){ clearInterval(ponderTicker); ponderTicker = null; }
 }
 function clearPonderState(){
-  stopPonderTicker(); ponderHit = null; lastPonderPred = null;
+  stopPonderTicker(); clearThinking(); ponderHit = null; lastPonderPred = null;
 }
 // Hitung FEN setelah langkah prediksi tanpa mengubah papan/suara/riwayat yang tampil
 function fenAfterUci(uci){
@@ -545,19 +590,40 @@ function fenAfterUci(uci){
   }catch(e){ return null; }
   finally{ restoreState(snap); }
 }
+// Posisi & langkah prediksi pemain tanpa mengubah papan yang tampil (murni, untuk panah ponder)
+function ponderStateAfter(expectedUci){
+  const st = {castling,ep,halfmove,fullmove};
+  const target = String(expectedUci||'').toLowerCase().replace('=', '');
+  const m = legalMoves(board, turn, st)
+    .find(x => moveLabel(x).toLowerCase().replace('=', '') === target);
+  if(!m) return null;
+  const res = makeMoveOn(board, m, st);
+  return {
+    board: res.b, turn: (turn==='w'?'b':'w'),
+    castling: res.state.castling, ep: res.state.ep,
+    halfmove: res.state.halfmove, fullmove: res.state.fullmove,
+    predictedMove: m
+  };
+}
 function startPonder(expectedUci, ponderFen, baseFen){
   if(!ponderEnabled || !expectedUci || !ponderFen || !sfIsReady()) return;
   if(gameOver || turn !== playerSide) return;
   lastPonderPred = {baseFen: baseFen || boardToFen(), uci: expectedUci, fen: ponderFen};
   stopPonderTicker();
-  thinkingEl.textContent = 'Stockfish 19 pondering...';
+  clearThinking();
+  ponderPosition = ponderStateAfter(expectedUci);
+  thinkingArrowsPonder = true;
+  ponderArrowsSig = '';
+  thinkingEl.textContent = 'Stockfish 19 ponder (prediksi)...';
   const pplan = sfPlan();
   sfPonder(ponderFen, {maxThinkMs: pplan.ponderThinkMs || 60000, maxDepth: pplan.maxDepth || 28}, expectedUci);
+  setPonderArrows();
   ponderTicker = setInterval(()=>{
     const l = sfPonderLive();
-    if(!l){ stopPonderTicker(); if(turn===playerSide && ponderEnabled) thinkingEl.textContent=''; return; }
-    thinkingEl.textContent = 'Stockfish 19 pondering · d' + l.depth + ' · ' + fmtCount(l.nodes) + 'n' +
+    if(!l){ stopPonderTicker(); clearThinking(); if(turn===playerSide && ponderEnabled) thinkingEl.textContent=''; return; }
+    thinkingEl.textContent = 'Stockfish ponder (prediksi) · d' + l.depth + ' · ' + fmtCount(l.nodes) + 'n' +
       (l.nps ? ' · ' + fmtCount(Math.round(l.nps/1000)) + 'k n/s' : '') + ' · ' + (l.ms/1000).toFixed(1) + 'dtk';
+    setPonderArrows();
   }, 500);
 }
 const ponderBtn = document.getElementById('ponderBtn');
@@ -696,11 +762,12 @@ async function cpuMove(token){
 
   const t0 = performance.now();
   const fen = boardToFen(), plan = sfPlan();
+  const searchPos = {board, turn, castling, ep, halfmove, fullmove};
   const onInfo = info=>{
     if(myToken !== gameToken) return;
     lastSearchInfo = 'd' + info.depth + ' · ' + info.nodes + 'n';
     lastSearchVal = info.score;
-    const cands = sfCandidates();
+    const cands = sfCandidates(searchPos);
     setThinkingArrows(cands, {
       depth: info.depth, nodes: info.nodes,
       ms: Math.round(performance.now()-t0),
