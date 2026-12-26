@@ -1,8 +1,9 @@
 /* ===== Stockfish 19 full (native arm64 UCI bridge) =====
  * Engine process dijalankan MainActivity dari nativeLibraryDir/libstockfish.so.
  * Baris UCI masuk lewat window.stockfishLine(line); perintah keluar lewat stockfishBridge.uci().
- * Pencarian dinamis: go depth <kedalaman adaptif>, berhenti lebih awal bila evaluasi stabil,
- * dengan plafon aman 60 detik untuk posisi yang benar-benar kompleks.
+ * Pencarian dinamis: go depth <kedalaman adaptif>, berhenti lebih awal bila evaluasi stabil
+ * (atau setelah target efisiensi tercapai tanpa perbaikan evaluasi), dengan plafon aman
+ * 60 detik untuk posisi yang benar-benar kompleks.
  */
 (function () {
   if (typeof window === 'undefined') return;
@@ -82,8 +83,7 @@
         resolve: resolve,
         plan: plan,
         t0: now(),
-        stableCount: 0,
-        lastStable: null,
+        recent: [],        // evaluasi akhir tiap kedalaman: {depth, uci, score}
         stopSent: false,
         safetyTimer: null
       };
@@ -186,15 +186,23 @@
         sf.lastInfoAt = now();
         if (p.onInfo) p.onInfo({ depth: sf.bestDepth, nodes: entry.nodes, score: scoreCp(entry) });
       }
-      // Early-stop: setelah kedalaman minimum, bila kandidat & evaluasi stabil 3 iterasi berturut-turut
+      // Early-stop dinamis: hentikan pencarian bila evaluasi sudah stabil, bukan berdasarkan
+      // batas waktu tetap. Posisi tajam terus mendalam hingga plafon aman 60 detik.
       const plan = p.plan || {};
       const minD = plan.minDepth || 14;
       if (!p.stopSent && d >= minD && d < plan.maxDepth && entry.score !== undefined) {
-        const same = p.lastStable && p.lastStable.uci === entry.uci;
-        const close = p.lastStable && Math.abs(entry.score - p.lastStable.score) <= 8;
-        p.stableCount = (same && close) ? p.stableCount + 1 : 0;
-        p.lastStable = entry;
-        if (p.stableCount >= 3) {
+        p.recent.push({ depth: d, uci: entry.uci, score: entry.score });
+        if (p.recent.length > 4) p.recent.shift();
+        const r = p.recent;
+        const last2 = r.length >= 2 && r[r.length - 1].uci === r[r.length - 2].uci
+          && Math.abs(r[r.length - 1].score - r[r.length - 2].score) <= 10;
+        const spread = Math.max(...r.map(x => x.score)) - Math.min(...r.map(x => x.score));
+        const elapsed = now() - p.t0;
+        const softMs = plan.softMs || 5000;
+        const stable = (r.length >= 3 && r.every(x => x.uci === r[0].uci) && spread <= 10)
+          || (elapsed >= softMs && last2)
+          || (r.length >= 3 && elapsed >= softMs && spread <= 15);
+        if (stable) {
           p.stopSent = true;
           send('stop');
         }

@@ -29,7 +29,6 @@ public class MainActivity extends AppCompatActivity {
     private OutputStream sfInput;
     private Thread sfReader;
     private final AtomicBoolean sfAlive = new AtomicBoolean(false);
-    private long lastInfoForward = 0;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -105,7 +104,6 @@ public class MainActivity extends AppCompatActivity {
             sfProcess = proc;
             sfInput = proc.getOutputStream();
             sfAlive.set(true);
-            lastInfoForward = 0;
             sfReader = new Thread(() -> {
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
@@ -138,11 +136,9 @@ public class MainActivity extends AppCompatActivity {
 
     private void forwardLine(String line) {
         if (line == null || line.isEmpty()) return;
-        if (line.startsWith("info ")) {
-            long now = System.currentTimeMillis();
-            if (now - lastInfoForward < 100) return; // throttel info stream ke ~10 baris/detik
-            lastInfoForward = now;
-        }
+        // Teruskan hanya baris info akhir per kedalaman (score + pv); buang currmove/hashfull/string
+        // agar throttle WebView tidak menggugurkan garis yang dipakai early-stop.
+        if (line.startsWith("info ") && !(line.contains(" score ") && line.contains(" pv "))) return;
         final String js = "if(typeof window.stockfishLine==='function') window.stockfishLine("
                 + JSONObject.quote(line) + ");";
         runOnUiThread(() -> {

@@ -408,7 +408,10 @@ function sfPlan(){
   let max = Math.round(16 + 4*ph + (ph<0.35 ? 2 : 0) + (checked?1:0) + Math.min(2, Math.floor(captures/4)));
   if(legal.length <= 2) max = 20;   // langkah terpaksa: murah, dalami
   max = Math.max(16, Math.min(26, max));
-  return {minDepth: Math.max(12, max - 3), maxDepth: max};
+  // Target efisiensi (bukan batas keras): setelah ini, stop bila evaluasi tak lagi membaik.
+  // Posisi tajam tetap boleh sampai plafon aman 60 detik.
+  const softMs = Math.round(2200 + 4200*ph + (checked?1200:0) + Math.min(2200, captures*220));
+  return {minDepth: Math.max(12, max - 4), maxDepth: max, softMs};
 }
 
 async function cpuMove(token){
