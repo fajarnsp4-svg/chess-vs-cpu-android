@@ -169,6 +169,7 @@
   </div>
   <div class="footer">Mesin catur sederhana (minimax + alpha-beta). Offline.</div>
 </div>
+<script src="sounds.js"></script>
 <script>
 /* ===== Chess engine + UI (simple, offline) ===== */
 const PIECES = {
@@ -588,62 +589,36 @@ function evaluate(b){
   return Math.round(score);
 }
 
-/* ===== Offline audio (WebAudio synthesis, tanpa file eksternal) ===== */
+/* ===== Offline audio (WAV data URI via HTML5 Audio) ===== */
 let soundOn = true;
-let audioCtx = null;
-function getAudioCtx(){
-  if(typeof window==='undefined' || !soundOn) return null;
+let audioUnlocked = false;
+const audioPool = {};
+function playSound(name){
+  if(!soundOn || typeof Audio==='undefined' || typeof SOUNDS==='undefined' || !SOUNDS[name]) return;
   try{
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if(!AC) return null;
-    if(!audioCtx) audioCtx = new AC();
-    if(audioCtx.state==='suspended') audioCtx.resume().catch(()=>{});
-    return audioCtx;
-  }catch(e){ return null; }
-}
-function playTone(freq, dur, type, vol, delay, endFreq){
-  const ctx = getAudioCtx(); if(!ctx) return;
-  try{
-    const t0 = ctx.currentTime + (delay||0);
-    const osc = ctx.createOscillator(), g = ctx.createGain();
-    osc.type = type || 'sine';
-    osc.frequency.setValueAtTime(freq, t0);
-    if(endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, t0+dur);
-    g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(vol||0.10, t0+0.006);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0+dur);
-    osc.connect(g); g.connect(ctx.destination);
-    osc.start(t0); osc.stop(t0+dur+0.01);
+    const a = new Audio(SOUNDS[name]);
+    a.volume = 0.9;
+    const p = a.play();
+    if(p && p.catch) p.catch(()=>{});
+    (audioPool[name] = audioPool[name] || []).push(a);
+    if(audioPool[name].length > 4) audioPool[name].shift();
   }catch(e){}
 }
-let noiseBuf = null;
-function playClick(vol, delay, freq){
-  const ctx = getAudioCtx(); if(!ctx) return;
+function unlockAudio(){
+  if(audioUnlocked || typeof Audio==='undefined' || typeof SOUNDS==='undefined') return;
+  audioUnlocked = true;
   try{
-    if(!noiseBuf){
-      const n = Math.floor(ctx.sampleRate * 0.08);
-      noiseBuf = ctx.createBuffer(1, n, ctx.sampleRate);
-      const d = noiseBuf.getChannelData(0);
-      for(let i=0;i<n;i++) d[i] = (Math.random()*2-1) * (1 - i/n);
-    }
-    const t0 = ctx.currentTime + (delay||0);
-    const src = ctx.createBufferSource(); src.buffer = noiseBuf;
-    const filt = ctx.createBiquadFilter(); filt.type='bandpass'; filt.frequency.value = freq||900; filt.Q.value = 1.4;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(vol||0.20, t0);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0+0.055);
-    src.connect(filt); filt.connect(g); g.connect(ctx.destination);
-    src.start(t0); src.stop(t0+0.06);
+    const a = new Audio(SOUNDS.move);
+    a.volume = 0;
+    const p = a.play();
+    if(p && p.catch) p.catch(()=>{});
   }catch(e){}
 }
-function sfxMove(){ playClick(0.20,0,950); playTone(190,0.07,'triangle',0.09,0,110); }
-function sfxCapture(){ playClick(0.30,0,700); playTone(150,0.11,'triangle',0.14,0,65); }
-function sfxCastle(){ sfxMove(); playClick(0.18,0.10,1100); }
-function sfxCheck(){ playTone(660,0.09,'sine',0.10,0.08); playTone(880,0.12,'sine',0.09,0.17); }
-function sfxEnd(kind){
-  const notes = kind==='win' ? [523,659,784] : kind==='lose' ? [392,330,262] : [440,440];
-  notes.forEach((f,i)=>playTone(f,0.18,'sine',0.09,i*0.14));
-}
+function sfxMove(){ playSound('move'); }
+function sfxCapture(){ playSound('capture'); }
+function sfxCastle(){ playSound('castle'); }
+function sfxCheck(){ playSound('check'); }
+function sfxEnd(kind){ playSound(kind==='win'?'win':kind==='lose'?'lose':'draw'); }
 function sfxForMove(m, san){
   if(m.castle) sfxCastle(); else if(m.capture || m.promo) sfxCapture(); else sfxMove();
   if(san && (san.slice(-1)==='+' || san.slice(-1)==='#')) sfxCheck();
@@ -693,7 +668,8 @@ function setThinkingArrows(cands, info){
   thinkingArrows = cands || [];
   if(info && info.depth){
     const label = moveLabel(info.best || (thinkingArrows[0] && thinkingArrows[0].m));
-    thinkingEl.textContent = 'CPU d' + info.depth + ' - ' + label + (info.incomplete ? ' ...' : '');
+    const prog = info.done != null ? ' (' + info.done + '/' + info.total + ')' : '';
+    thinkingEl.textContent = 'CPU d' + info.depth + prog + ' - ' + label;
   }
   render(); // render highlight kotak + panah di papan
 }
@@ -775,6 +751,7 @@ function renderMoves(){
 }
 
 function onSquareClick(e){
+  unlockAudio();
   if(gameOver || pendingPromo) return;
   if(turn !== playerSide) return;
   const r = parseInt(this.dataset.r,10);
@@ -1127,7 +1104,7 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress, token){
       if(onProgress && (performance.now()-lastYield > 120 || i===ordered.length-1)){
         const cands = rootScores.slice().sort((a,b)=> cpuSide==='w' ? b.val-a.val : a.val-b.val).slice(0,3);
         if(!cands.some(c=>sameMove(c.m, bestM||m))) cands.unshift({m:bestM||m, val:bestVal});
-        onProgress({cands:cands.slice(0,3), depth, best:bestM||m, incomplete:true});
+        onProgress({cands:cands.slice(0,3), depth, best:bestM||m, done:i+1, total:ordered.length, incomplete:true});
         await new Promise(r=>setTimeout(r,0));
         if(token !== undefined && token !== gameToken) return null;
         lastYield = performance.now();
@@ -1141,7 +1118,7 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress, token){
     prevBest = best; prevVal = bestVal;
     if(onProgress){
       const cands = rootScores.slice().sort((a,b)=> cpuSide==='w' ? b.val-a.val : a.val-b.val).slice(0,3);
-      onProgress({cands, depth, best, incomplete:false});
+      onProgress({cands, depth, best, done:ordered.length, total:ordered.length, incomplete:false});
       await new Promise(r=>setTimeout(r,0));
       if(token !== undefined && token !== gameToken) return null;
       lastYield = performance.now();
@@ -1256,9 +1233,10 @@ soundBtn.addEventListener('click', ()=>{
   soundOn = !soundOn;
   updateSoundBtn();
   try{ if(typeof localStorage!=='undefined') localStorage.setItem('caturSound', soundOn?'1':'0'); }catch(e){}
-  if(soundOn){ getAudioCtx(); sfxMove(); }
+  unlockAudio();
+  if(soundOn) playSound('move');
 });
-if(document.addEventListener) document.addEventListener('pointerdown', ()=>{ getAudioCtx(); }, {passive:true});
+if(document.addEventListener) document.addEventListener('pointerdown', unlockAudio, {passive:true});
 
 // init
 resetGame();

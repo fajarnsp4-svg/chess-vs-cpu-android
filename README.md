@@ -11,7 +11,7 @@ Game catur sederhana lawan CPU untuk Android. Dibungkus sebagai aplikasi WebView
 - Visualisasi proses mikir: panah kandidat langsung di papan (hijau = terbaik sementara, kuning = 2 alternatif) + ringkasan singkat `CPU dN - langkah` di sebelah kanan status, tanpa panel angka/node/ms
 - Daftar langkah (notasi SAN), Undo, highlight langkah terakhir, deteksi skak/skakmat/remis
 - Promosi pion (pilih menteri/benteng/gajah/kuda)
-- Efek suara offline via WebAudio (klik langkah, tangkap, rokade, skak, akhir partai) + tombol mute di judul
+- Efek suara offline (klip WAV tertanam, diputar via HTML5 Audio: klik langkah, tangkap, rokade, skak, akhir partai) + tombol mute di judul
 - Offline (tanpa izin internet)
 
 ## Build

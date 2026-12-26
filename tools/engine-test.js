@@ -97,7 +97,7 @@ await pickCpuMoveIterative(4, 300, info=>{
 });
 if(!events.some(e=>e.cands && e.cands.length)) throw new Error('progress callback missing candidate arrows');
 if(!events.some(e=>e.depth && e.best)) throw new Error('progress callback missing depth/best');
-if(!/^CPU d[0-9]+ - [a-h][1-8][a-h][1-8]/.test(thinkingEl.textContent)) throw new Error('thinking status text missing: '+thinkingEl.textContent);
+if(!/^CPU d[0-9]+ [(][0-9]+[/][0-9]+[)] - [a-h][1-8][a-h][1-8]/.test(thinkingEl.textContent)) throw new Error('thinking status text missing: '+thinkingEl.textContent);
 console.log('arrow progress events:', events.length, '| status:', thinkingEl.textContent);
 
 // move list display (regression)
@@ -189,5 +189,16 @@ console.log('offline audio: OK');
 
 console.log('ENGINE TEST OK');
 `;
+// verify offline WAV clips referenced by index.html
+const soundSrc = fs.readFileSync('app/src/main/assets/sounds.js', 'utf8');
+const soundCtx = vm.createContext({});
+vm.runInContext(soundSrc, soundCtx);
+const sounds = vm.runInContext('SOUNDS', soundCtx);
+for(const [name, uri] of Object.entries(sounds)){
+  const buf = Buffer.from(uri.split(',')[1], 'base64');
+  if(buf.toString('ascii',0,4) !== 'RIFF' || buf.toString('ascii',8,12) !== 'WAVE') throw new Error('invalid WAV clip: '+name);
+}
+console.log('offline WAV clips:', Object.keys(sounds).length);
+
 vm.runInContext('(async function(){\n' + check + '\n})()', ctx, { filename: 'engine-test.js' })
   .catch(e => { console.error(e); process.exit(1); });
