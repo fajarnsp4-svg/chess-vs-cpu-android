@@ -2,6 +2,10 @@
 
 Seri 1.x memakai mesin pencarian JavaScript internal. Sejak **2.0.0**, Stockfish 19 Full adalah satu-satunya mesin CPU (worker JS lama dihapus).
 
+## 2.0.17
+- Plafon mikir dipangkas **10 → 5 detik** (`softMs`/`minThinkMs` disesuaikan agar early-stop tetap dalam 5 dtk).
+- Plafon pondering dipangkas **60 → 10 detik** (pembukaan tetap 5 dtk).
+
 ## 2.0.16
 - Panah pondering ditampilkan di papan (biru putus-putus + kotak prediksi biru), dibedakan dari panah hijau/kuning saat CPU benar-benar berpikir. Panah dipetakan dari kandidat Stockfish pada **posisi setelah langkah pemain yang diprediksi**, lalu dibersihkan begitu langkah pemain masuk / ponder berhenti.
 - `sfCandidates(pos)` kini bisa memetakan kandidat UCI ke posisi lain secara eksplisit; status ponder menandai "(prediksi)".

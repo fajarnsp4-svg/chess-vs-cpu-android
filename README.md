@@ -10,9 +10,9 @@ Aplikasi catur offline lawan **Stockfish 19 Full** untuk Android (arm64-v8a). Di
 | Thread / Hash | Hingga 8 thread, Hash 512 MB (di Mi 17 ≈ 3,39 juta n/s) |
 | MultiPV | 1 (kekuatan penuh); panah kandidat diambil dari riwayat langkah terbaik antar-kedalaman |
 | Pencarian | `go depth` adaptif 24–34 (minimal kedalaman 20+), tanpa `movetime`, early-stop berbasis stabilitas |
-| Plafon mikir | **10 detik** keras untuk semua pencarian, termasuk setelah `ponderhit` dan analisa akurasi |
+| Plafon mikir | **5 detik** keras untuk semua pencarian, termasuk setelah `ponderhit` dan analisa akurasi |
 | Pembukaan | 6 langkah pertama (material lengkap): kedalaman 14–18, maks 5 detik |
-| Pondering | `go ponder` maks **60 detik** per giliran (5 detik saat pembukaan), tombol on/off; hasilnya menyemai hash, evaluasi & kandidat untuk `ponderhit` |
+| Pondering | `go ponder` maks **10 detik** per giliran (5 detik saat pembukaan), tombol on/off; hasilnya menyemai hash, evaluasi & kandidat untuk `ponderhit` |
 | Akurasi | Rumus centipawn-loss gaya chess.com, analisa on-demand `d16, MultiPV 8` lalu kembali ke MultiPV 1 |
 
 ## Fitur

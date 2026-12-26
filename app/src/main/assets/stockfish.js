@@ -2,8 +2,8 @@
  * Engine process dijalankan MainActivity dari nativeLibraryDir/libstockfish.so.
  * Baris UCI masuk lewat window.stockfishLine(line); perintah keluar lewat stockfishBridge.uci().
  * Pencarian dinamis: go depth <kedalaman adaptif>, berhenti lebih awal bila evaluasi stabil,
- * dengan plafon keras 10 detik. Saat giliran pemain, 'go ponder' memakai waktu pemain
- * hingga 60 detik untuk mencari balasan yang diprediksi; bila langkah cocok (ponderhit),
+ * dengan plafon keras 5 detik. Saat giliran pemain, 'go ponder' memakai waktu pemain
+ * hingga 10 detik untuk mencari balasan yang diprediksi; bila langkah cocok (ponderhit),
  * hash, kedalaman, kandidat & evaluasi ponder langsung dipakai melanjutkan pencarian CPU.
  *
  * Serialisasi UCI: selalu hanya ada SATU pencarian aktif. sfCancel() mengirim 'stop' dan
@@ -14,8 +14,8 @@
 (function () {
   if (typeof window === 'undefined') return;
 
-  const MAX_THINK_MS = 10000;     // plafon keras mikir (termasuk setelah ponderhit): 10 detik
-  const MAX_PONDER_MS = 60000;    // plafon keras pondering di waktu pemain: 60 detik
+  const MAX_THINK_MS = 5000;      // plafon keras mikir (termasuk setelah ponderhit): 5 detik
+  const MAX_PONDER_MS = 10000;    // plafon keras pondering di waktu pemain: 10 detik
   const DEFAULT_THREADS = 8;      // Mi 17: 8 core (2 prime + 6 mid)
   const DEFAULT_HASH = 512;       // MB, aman dengan RAM > 4 GB
   const sf = {
@@ -132,11 +132,11 @@
     if (plan.multiPV && plan.multiPV > 1) send('setoption name MultiPV value ' + plan.multiPV);
     send('position fen ' + fen);
     // 'go ponder' tanpa batas depth: cari sedalam mungkin di waktu pemain, dibatasi
-    // safetyTimer 60 dtk; 'ponderhit' nanti melanjutkan hash & riwayat yang sudah terisi.
+    // safetyTimer 10 dtk; 'ponderhit' nanti melanjutkan hash & riwayat yang sudah terisi.
     send(p.ponder ? 'go ponder' : 'go depth ' + (plan.maxDepth || 28));
   }
 
-  // plan: { minDepth, maxDepth, minThinkMs, softMs } — tanpa movetime; plafon keras 10 dtk
+  // plan: { minDepth, maxDepth, minThinkMs, softMs } — tanpa movetime; plafon keras 5 dtk
   window.sfSearch = function (fen, plan, onInfo, onProgress) {
     const prev = sf.pending;
     if (prev) window.sfCancel();

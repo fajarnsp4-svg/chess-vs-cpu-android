@@ -528,7 +528,7 @@ function updateStatus(){
 
 /* ===== Stockfish 19 Full (native UCI, satu-satunya mesin CPU) ===== */
 // Kedalaman adaptif tanpa movetime: stop hanya bila >=3 kedalaman konsisten (spread <=4 cp),
-// dengan plafon keras 10 dtk (waktu pemain dipakai lewat pondering hingga 60 dtk).
+// dengan plafon keras 5 dtk (waktu pemain dipakai lewat pondering hingga 10 dtk).
 function sfPlan(){
   const st = {castling,ep,halfmove,fullmove};
   const legal = legalMoves(board, turn, st);
@@ -554,15 +554,15 @@ function sfPlan(){
   let max = Math.round(26 + 4*ph + (checked?1:0) + Math.min(2, Math.floor(captures/4)));
   if(legal.length <= 2) max = 30;   // langkah terpaksa: murah, dalami
   max = Math.max(24, Math.min(34, max));
-  const minThinkMs = Math.round(2200 + 1000*ph);
-  const softMs = Math.min(8500, Math.round(5000 + 2000*ph + (checked?500:0) + Math.min(1500, captures*150)));
+  const minThinkMs = Math.round(1200 + 800*ph);
+  const softMs = Math.min(4200, Math.round(2800 + 1000*ph + (checked?300:0) + Math.min(400, captures*60)));
   return {
     minDepth: Math.max(20, max - 3), maxDepth: max,
-    minThinkMs, softMs, maxThinkMs: 10000, ponderThinkMs: 60000
+    minThinkMs, softMs, maxThinkMs: 5000, ponderThinkMs: 10000
   };
 }
 
-/* ===== Pondering: memakai waktu pemain (maks 60 dtk) tanpa menaikkan plafon mikir 10 dtk ===== */
+/* ===== Pondering: memakai waktu pemain (maks 10 dtk) tanpa menaikkan plafon mikir 5 dtk ===== */
 let ponderEnabled = true;
 try{ ponderEnabled = localStorage.getItem('caturPonder') !== '0'; }catch(e){}
 let ponderHit = null;        // {token, promise} bila langkah pemain cocok dengan prediksi
@@ -616,7 +616,7 @@ function startPonder(expectedUci, ponderFen, baseFen){
   ponderArrowsSig = '';
   thinkingEl.textContent = 'Stockfish 19 ponder (prediksi)...';
   const pplan = sfPlan();
-  sfPonder(ponderFen, {maxThinkMs: pplan.ponderThinkMs || 60000, maxDepth: pplan.maxDepth || 28}, expectedUci);
+  sfPonder(ponderFen, {maxThinkMs: pplan.ponderThinkMs || 10000, maxDepth: pplan.maxDepth || 28}, expectedUci);
   setPonderArrows();
   ponderTicker = setInterval(()=>{
     const l = sfPonderLive();
