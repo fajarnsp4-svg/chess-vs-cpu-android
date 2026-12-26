@@ -95,6 +95,29 @@ await pickCpuMoveIterative(4, 300, info=>events.push(info));
 if(!events.some(e=>e.cands && e.cands.length)) throw new Error('progress callback missing candidate arrows');
 console.log('arrow progress events:', events.length);
 
+// move list display (regression)
+board = initialBoard(); turn='w'; cpuSide='b';
+castling={wK:true,wQ:true,bK:true,bQ:true}; ep=null; halfmove=0; fullmove=1;
+moveList = [];
+const before = cloneState();
+const e4 = legalMoves(board,'w',{castling,ep,halfmove,fullmove}).find(m=>m.from.r===6&&m.from.c===4&&m.to.r===4&&m.to.c===4);
+applyMove(e4);
+const e5 = legalMoves(board,'b',{castling,ep,halfmove,fullmove}).find(m=>m.from.r===1&&m.from.c===4&&m.to.r===3&&m.to.c===4);
+applyMove(e5);
+renderMoves();
+console.log('move list:', movesEl.textContent.replace(/\\n/g,' | '));
+if(movesEl.textContent !== '1. e4 e5') throw new Error('move list broken: '+movesEl.textContent);
+restoreState(before);
+renderMoves();
+if(movesEl.textContent !== '-') throw new Error('undo move list broken');
+
+// adaptive strategic budget
+board = initialBoard(); turn='w'; cpuSide='b';
+const openPlan = adaptiveSearchPlan(10, board, st0, 'w');
+const midPlan = adaptiveSearchPlan(10, kiwi, stK, 'w');
+console.log('adaptive L10 opening:', openPlan.timeMs+'ms ('+openPlan.complexity.toFixed(2)+')', 'middlegame:', midPlan.timeMs+'ms ('+midPlan.complexity.toFixed(2)+')');
+if(!(openPlan.timeMs > 0 && midPlan.timeMs > openPlan.timeMs && midPlan.timeMs <= 30000)) throw new Error('adaptive budget mismatch');
+
 console.log('ENGINE TEST OK');
 `;
 vm.runInContext('(async function(){\n' + check + '\n})()', ctx, { filename: 'engine-test.js' })

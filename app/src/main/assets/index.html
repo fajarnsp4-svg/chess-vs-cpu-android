@@ -88,7 +88,7 @@
     margin-top: 10px; background: var(--panel); border-radius: 10px; padding: 10px 12px;
   }
   .moves-panel .title { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
-  #moves { font-size: 13px; color: #ddd; max-height: 110px; overflow-y: auto; line-height: 1.6; word-wrap: break-word; }
+  #moves { font-size: 13px; color: #ddd; max-height: 110px; overflow-y: auto; line-height: 1.6; word-wrap: break-word; white-space: pre-wrap; }
   .promo-modal {
     position: absolute; inset: 0; background: rgba(0,0,0,0.6);
     display: none; align-items: center; justify-content: center; z-index: 10;
@@ -430,12 +430,11 @@ function moveToSAN(m, b, state, legal){
 }
 
 function applyMove(m){
-  const mover = turn;
   const san = moveToSAN(m, board, {castling,ep,halfmove,fullmove}, legalMoves(board, turn, {castling,ep,halfmove,fullmove}));
   const res = makeMoveOn(board, m, {castling,ep,halfmove,fullmove});
   board = res.b; castling=res.state.castling; ep=res.state.ep; halfmove=res.state.halfmove; fullmove=res.state.fullmove;
   lastMove = {from:{...m.from}, to:{...m.to}};
-  pushSANForMove(m, san, mover);
+  moveList.push(san);
   turn = (turn==='w')?'b':'w';
 }
 
@@ -464,56 +463,88 @@ function resultText(){
   }
   return null;
 }
-/* ===== Evaluation + AI ===== */
-/* ===== Fast Evaluation + AI ===== */
+/* ===== Strategic Evaluation + AI ===== */
+const PIECE_PHASE = {p:0,n:1,b:1,r:2,q:4,k:0};
+// Endgame tables (index 0 = rank 8 / r=0, mirrored for black)
+const EG_PST = {
+  p: [90,90,90,90,90,90,90,90, 60,60,60,60,60,60,60,60,
+      35,35,35,35,35,35,35,35, 20,20,20,20,20,20,20,20,
+      10,10,12,12,12,12,10,10,  5, 5, 5, 5, 5, 5, 5, 5,
+       0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0],
+  k: [-50,-40,-30,-20,-20,-30,-40,-50, -40,-20,0,5,5,0,-20,-40,
+      -30,5,20,25,25,20,5,-30, -20,5,25,30,30,25,5,-20,
+      -20,5,25,30,30,25,5,-20, -30,5,20,25,25,20,5,-30,
+      -40,-20,0,5,5,0,-20,-40, -50,-40,-30,-20,-20,-30,-40,-50]
+};
 function evaluate(b){
-  let score = 0;
-  let wBish=0,bBish=0;
+  // File counts packed 4 bits per file (no per-node allocations)
+  let phase = 0, wBish = 0, bBish = 0, wPF = 0, bPF = 0;
   for(let r=0;r<8;r++) for(let c=0;c<8;c++){
     const p=b[r][c]; if(!p) continue;
-    const color = colorOf(p);
-    const t = typeOf(p);
-    let v = VAL[t];
-    const table = PST[t];
-    const idxW = r*8+c;
-    const idxB = (7-r)*8+c;
-    v += table ? (color==='w'?table[idxW]:table[idxB]) : 0;
+    const color=p[0], t=p[1].toLowerCase();
+    phase += PIECE_PHASE[t];
     if(t==='p'){
-      const dir = color==='w' ? -1 : 1;
-      let doubled=false;
-      for(let rr=r+dir; rr>=0 && rr<8; rr+=dir){
-        const pp=b[rr][c];
-        if(pp && typeOf(pp)==='p' && colorOf(pp)===color){ doubled=true; break; }
-      }
-      // passed pawn
+      if(color==='w') wPF += 1 << (c*4); else bPF += 1 << (c*4);
+    } else if(t==='b'){
+      if(color==='w') wBish++; else bBish++;
+    }
+  }
+  const mg = Math.min(1, phase/24), eg = 1 - mg;
+  let score = 0;
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++){
+    const p=b[r][c]; if(!p) continue;
+    const color=p[0], t=p[1].toLowerCase();
+    const idx = color==='w' ? r*8+c : (7-r)*8+c;
+    const eTbl = EG_PST[t] || PST[t];
+    let v = VAL[t] + mg*(PST[t] ? PST[t][idx] : 0) + eg*(eTbl ? eTbl[idx] : 0);
+    const sign = color==='w' ? 1 : -1;
+    const dir = color==='w' ? -1 : 1;
+    const ownPF = color==='w' ? wPF : bPF, oppPF = color==='w' ? bPF : wPF;
+    const ownCnt = (ownPF >>> (c*4)) & 15, oppCnt = (oppPF >>> (c*4)) & 15;
+    if(t==='p'){
+      if(ownCnt > 1) v -= (ownCnt-1)*10;
+      if((c===0 || ((ownPF >>> ((c-1)*4)) & 15)===0) && (c===7 || ((ownPF >>> ((c+1)*4)) & 15)===0)) v -= 12;
+      // passed pawn (worth much more in endgame)
       let passed=true;
       for(let rr=r+dir; rr>=0 && rr<8 && passed; rr+=dir){
-        for(let dc=-1; dc<=1; dc++){
-          const cc=c+dc; if(!inBounds(rr,cc)) continue;
+        for(let dc=-1;dc<=1;dc++){
+          const cc=c+dc; if(cc<0||cc>7) continue;
           const pp=b[rr][cc];
-          if(pp && pp[0]!==color && pp[1].toLowerCase()==='p'){ passed=false; break; }
+          if(pp && pp[0]!==color && pp[1]==='p'){ passed=false; break; }
         }
       }
-      if(passed) v += 20 + (color==='w' ? (6-r)*6 : (r-1)*6);
-      if(doubled) v -= 12;
-      // isolated pawn
-      let iso=true;
-      for(const dc of [-1,1]){
-        const cc=c+dc; if(!inBounds(r,cc)) continue;
-        for(let rr=0;rr<8;rr++){
-          const pp=b[rr][cc];
-          if(pp && pp[0]===color && pp[1].toLowerCase()==='p'){ iso=false; break; }
-        }
-        if(!iso) break;
+      if(passed) v += (18 + (color==='w' ? (7-r)*4 : r*4)) * (1 + eg*1.5);
+      // connected / defended pawn
+      const dr = r + dir;
+      if(dr>=0 && dr<8){
+        if((c>0 && b[dr][c-1]===p) || (c<7 && b[dr][c+1]===p)) v += 8;
       }
-      if(iso) v -= 10;
+      if((c===3||c===4) && (r===3||r===4)) v += 14;
+    } else if(t==='r'){
+      if(ownCnt===0) v += (oppCnt===0 ? 22 : 10); // open / semi-open file
+      if(color==='w' ? r===1 : r===6) v += 16; // 7th rank
+    } else if(t==='n'){
+      if((c===3||c===4) && (r===3||r===4)) v += 12;
+    } else if(t==='k' && mg>0.25){
+      let shield=0;
+      for(let d=1; d<=2; d++){
+        const rr = r + dir*d;
+        if(rr<0||rr>7) continue;
+        for(let dc=-1;dc<=1;dc++){
+          const cc=c+dc; if(cc<0||cc>7) continue;
+          const pp=b[rr][cc];
+          if(pp && pp[0]===color && pp[1]==='p') shield++;
+        }
+      }
+      v += shield * 10 * mg; // pawn shield
+      if(ownCnt===0) v -= 18 * mg; // open file next to king
     }
-    if(t==='b'){ if(color==='w') wBish++; else bBish++; }
-    score += (color==='w' ? v : -v);
+    score += sign * v;
   }
-  if(wBish>=2) score += 30;
-  if(bBish>=2) score -= 30;
-  return score;
+  const bishopBonus = 30 + 10*eg;
+  if(wBish>=2) score += bishopBonus;
+  if(bBish>=2) score -= bishopBonus;
+  return Math.round(score);
 }
 
 function moveScoreForOrder(m, b){
@@ -768,38 +799,12 @@ function render(){
 
 function renderMoves(){
   if(moveList.length===0){ movesEl.textContent='-'; return; }
-  // pair into lines
-  let out=[];
-  for(let i=0;i<moveList.length;i++){
-    const item=moveList[i];
-    if(/^\d+\./.test(item)){
-      // merge with next if it is continuation? we already merged black into same string
-      out.push(item);
-    } else {
-      out.push(item);
-    }
+  const lines=[];
+  for(let i=0;i<moveList.length;i+=2){
+    lines.push((Math.floor(i/2)+1) + '. ' + moveList[i] + (moveList[i+1] ? ' ' + moveList[i+1] : ''));
   }
-  // clean: our push logic can create duplicates; rebuild nicely
-  movesEl.textContent = rebuildMoveText();
+  movesEl.textContent = lines.join('\n');
   movesEl.scrollTop = movesEl.scrollHeight;
-}
-
-function rebuildMoveText(){
-  // Build from history by replaying - simpler: store SAN list properly
-  return moveListDisplay.join(' ');
-}
-let moveListDisplay = [];
-
-function pushSANForMove(m, san, moverColor){
-  if(moverColor==='w'){
-    moveListDisplay.push((Math.ceil((moveListDisplay.length+1)/2)) + '. ' + san);
-  } else {
-    if(moveListDisplay.length>0 && /^\d+\.\s[^\s]+$/.test(moveListDisplay[moveListDisplay.length-1])){
-      moveListDisplay[moveListDisplay.length-1] += ' ' + san;
-    } else {
-      moveListDisplay.push(Math.ceil((moveListDisplay.length+1)/2) + '... ' + san);
-    }
-  }
 }
 
 function onSquareClick(e){
@@ -1098,6 +1103,7 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress){
   let best = orderMovesFast(moves, board, null, 0, cpuSide)[0].m;
   let completedDepth = 0;
   let lastYield = start;
+  let prevBest = null, prevVal = null, stable = 0;
 
   for(let depth=1; depth<=maxDepth; depth++){
     let alpha = -Infinity, beta = Infinity;
@@ -1145,6 +1151,9 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress){
     if(!completed) break;
     if(bestM) best = bestM;
     completedDepth = depth;
+    if(prevBest && sameMove(best, prevBest) && Math.abs(bestVal - prevVal) < 30) stable++;
+    else stable = 0;
+    prevBest = best; prevVal = bestVal;
     if(onProgress){
       const cands = rootScores.slice().sort((a,b)=> cpuSide==='w' ? b.val-a.val : a.val-b.val).slice(0,3);
       onProgress({cands});
@@ -1152,10 +1161,53 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress){
       lastYield = performance.now();
     }
     if(isFinite(bestVal) && Math.abs(bestVal) > 90000) break; // mate found
+    // Strategically confident: same best move & stable score across 3 depths
+    if(completedDepth >= 6 && stable >= 3 && performance.now()-start > timeMs*0.3) break;
     if(performance.now() >= searchDeadline) break;
   }
   lastSearchInfo = 'd' + completedDepth + ' · ' + searchNodes + 'n';
   return best;
+}
+
+// Adaptive strategic budget: depends on phase, tension, mobility & forcedness
+function adaptiveSearchPlan(level, b, state, color){
+  const st = {castling:{...state.castling}, ep:state.ep?{...state.ep}:null, halfmove, fullmove};
+  const moves = legalMoves(b, color, st);
+  if(moves.length===0) return {maxDepth:1, timeMs:100, complexity:0};
+  const checked = inCheck(b, color);
+  let captures = 0;
+  for(const m of moves) if(m.capture || m.promo) captures++;
+  let phase = 0, nonPawn = 0, passed = 0;
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++){
+    const p=b[r][c]; if(!p) continue;
+    const t = typeOf(p);
+    phase += PIECE_PHASE[t];
+    if(t!=='p' && t!=='k') nonPawn++;
+    if(t==='p'){
+      const co = colorOf(p), dir = co==='w' ? -1 : 1;
+      let isPassed = true;
+      for(let rr=r+dir; rr>=0 && rr<8 && isPassed; rr+=dir){
+        for(let dc=-1; dc<=1; dc++){
+          const cc=c+dc; if(cc<0||cc>7) continue;
+          const q=b[rr][cc];
+          if(q && q[0]!==co && q[1].toLowerCase()==='p'){ isPassed=false; break; }
+        }
+      }
+      if(isPassed) passed++;
+    }
+  }
+  const ph = Math.min(1, phase/24);
+  let complexity = 0.26 + Math.min(0.30, moves.length/100) + Math.min(0.22, captures/12);
+  if(checked) complexity += 0.14;
+  if(moves.length <= 3) complexity *= 0.45;              // forced move
+  if(fullmove <= 6) complexity *= 0.55;                  // opening
+  if(ph < 0.35) complexity += (passed > 0 ? 0.18 : -0.12); // pawn race vs dead endgame
+  if(nonPawn <= 4) complexity *= 0.72;
+  if(state.halfmove >= 80) complexity *= 0.5;
+  complexity = Math.max(0.12, Math.min(1, complexity));
+  const maxMs = {4:2500, 5:4000, 6:6500, 7:10000, 8:15000, 9:22000, 10:30000}[level] || 2500;
+  const minMs = Math.min(600, maxMs*0.08);
+  return {maxDepth: Math.min(14, 4+level), timeMs: Math.round(minMs + (maxMs-minMs)*complexity), complexity};
 }
 
 async function cpuMove(){
@@ -1163,19 +1215,11 @@ async function cpuMove(){
   const level = parseInt(document.getElementById('level').value,10);
   clearThinking();
   await new Promise(r=>setTimeout(r,20));
-  const cfg = {
-    4:  [4, 600],
-    5:  [5, 900],
-    6:  [6, 1300],
-    7:  [7, 2000],
-    8:  [8, 3000],
-    9:  [9, 4500],
-    10: [10, 7000]
-  }[level] || [4, 600];
 
   let move = null;
   if(level >= 4){
-    move = await pickCpuMoveIterative(cfg[0], cfg[1], info=>{
+    const plan = adaptiveSearchPlan(level, board, {castling,ep,halfmove,fullmove}, cpuSide);
+    move = await pickCpuMoveIterative(plan.maxDepth, plan.timeMs, info=>{
       setThinkingArrows(info.cands);
     });
   } else {
@@ -1196,8 +1240,6 @@ async function cpuMove(){
 function sameMove(a,b){ return a && b && a.from.r===b.from.r && a.from.c===b.from.c && a.to.r===b.to.r && a.to.c===b.to.c && (a.promo||'')===(b.promo||''); }
 
 document.getElementById('newGame').addEventListener('click', ()=>{
-  // reset move list display properly
-  moveListDisplay = [];
   clearThinking();
   resetGame();
 });
@@ -1207,67 +1249,22 @@ document.getElementById('undoBtn').addEventListener('click', ()=>{
   if(moveHistory.length===0) return;
   // undo until it's player's turn again (undo CPU + player move) when possible
   restoreState(moveHistory.pop());
-  // if after undo it's CPU turn and there is another state, undo one more
   if(turn===cpuSide && moveHistory.length>0){
     restoreState(moveHistory.pop());
   }
-  // rebuild display moves from scratch by not storing SAN in state; simplest: clear display and note
-  // We'll rebuild moveListDisplay by replaying is complex; instead keep it simple:
-  rebuildDisplayFromHistoryFallback();
   gameOver=false;
   selected=null; legalForSelected=[];
   clearThinking();
   render(); updateStatus();
 });
 
-function rebuildDisplayFromHistoryFallback(){
-  // Since we didn't store SAN history per state, just trim display to match ply count
-  // Count plies from initial position: fullmove/turn gives rough count; easier derive from board history length
-  // moveHistory holds states BEFORE each applied move. So current plies made = initial moves count - ? 
-  // Simpler: recompute by resetting display to placeholder count.
-  // We'll reconstruct by replaying moves from start using stored states isn't possible (states don't include move).
-  // Pragmatic: truncate display based on number of half-moves played.
-  const totalPlies = countPliesFromState();
-  // rebuild from moveListDisplay by trimming
-  // moveListDisplay contains "1. e4 e5" style entries; easier to regenerate from SAN-less: just trim
-  trimMoveDisplayToPlies(totalPlies);
-}
-
-function countPliesFromState(){
-  // initial: white to move fullmove 1 => 0 plies
-  // each move increments: after white move turn becomes black same fullmove; after black move turn becomes white fullmove+1
-  // derive from fullmove and turn
-  let plies = (fullmove - 1) * 2 + (turn === 'b' ? 1 : 0);
-  return plies;
-}
-function trimMoveDisplayToPlies(plies){
-  // rebuild display strings from existing moveListDisplay tokens
-  // Flatten to SAN tokens
-  const sans=[];
-  for(const entry of moveListDisplay){
-    // entry like "1. e4 e5" or "1. e4" or "1... e5"
-    const m = entry.match(/^(\d+)\.\s+(\S+)(?:\s+(\S+))?$/);
-    if(m){ sans.push(m[2]); if(m[3]) sans.push(m[3]); continue; }
-    const m2 = entry.match(/^\d+\.\.\.\s+(\S+)$/);
-    if(m2){ sans.push(m2[1]); continue; }
-  }
-  const trimmed = sans.slice(0, plies);
-  moveListDisplay = [];
-  for(let i=0;i<trimmed.length;i++){
-    const color = (i%2===0)?'w':'b';
-    pushSANForMove(null, trimmed[i], color);
-  }
-}
-
 document.getElementById('side').addEventListener('change', ()=>{
-  moveListDisplay=[];
   clearThinking();
   resetGame();
 });
 // level change affects the next CPU move only
 
 // init
-moveListDisplay=[];
 resetGame();
 </script>
 </body>
