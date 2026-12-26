@@ -29,6 +29,8 @@ public class MainActivity extends AppCompatActivity {
     private OutputStream sfInput;
     private Thread sfReader;
     private final AtomicBoolean sfAlive = new AtomicBoolean(false);
+    private volatile boolean sfStopping = false;
+    private long lastProgressForward = 0;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -57,6 +59,11 @@ public class MainActivity extends AppCompatActivity {
             @JavascriptInterface
             public boolean isAvailable() {
                 return sfAlive.get();
+            }
+
+            @JavascriptInterface
+            public void restart() {
+                startStockfish();
             }
         }, "stockfishBridge");
 
@@ -104,6 +111,8 @@ public class MainActivity extends AppCompatActivity {
             sfProcess = proc;
             sfInput = proc.getOutputStream();
             sfAlive.set(true);
+            sfStopping = false;
+            lastProgressForward = 0;
             sfReader = new Thread(() -> {
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
@@ -114,6 +123,12 @@ public class MainActivity extends AppCompatActivity {
                 } catch (Exception ignored) {
                 } finally {
                     sfAlive.set(false);
+                    if (!sfStopping) {
+                        runOnUiThread(() -> {
+                            if (webView != null) webView.evaluateJavascript(
+                                    "if(typeof window.stockfishDied==='function') window.stockfishDied();", null);
+                        });
+                    }
                 }
             }, "stockfish-reader");
             sfReader.start();
@@ -136,9 +151,18 @@ public class MainActivity extends AppCompatActivity {
 
     private void forwardLine(String line) {
         if (line == null || line.isEmpty()) return;
-        // Teruskan hanya baris info akhir per kedalaman (score + pv); buang currmove/hashfull/string
-        // agar throttle WebView tidak menggugurkan garis yang dipakai early-stop.
-        if (line.startsWith("info ") && !(line.contains(" score ") && line.contains(" pv "))) return;
+        // Baris akhir tiap kedalaman (score + pv) selalu diteruskan untuk early-stop;
+        // currmove diteruskan ~3x/detik agar UI menampilkan progres berpikir.
+        if (line.startsWith("info ")) {
+            boolean complete = line.contains(" score ") && line.contains(" pv ");
+            boolean currmove = line.contains(" currmove ");
+            if (!complete && !currmove) return;
+            if (currmove) {
+                long now = System.currentTimeMillis();
+                if (now - lastProgressForward < 300) return;
+                lastProgressForward = now;
+            }
+        }
         final String js = "if(typeof window.stockfishLine==='function') window.stockfishLine("
                 + JSONObject.quote(line) + ");";
         runOnUiThread(() -> {
@@ -148,6 +172,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        sfStopping = true;
         sendStockfish("quit");
         sfAlive.set(false);
         if (sfProcess != null) {

@@ -70,8 +70,20 @@
     finishPending(null);
   };
 
-  // plan: { minDepth, maxDepth } — tanpa movetime; plafon aman 60 dtk
-  window.sfSearch = function (fen, plan, onInfo) {
+  window.stockfishDied = function () {
+    sf.ready = false;
+    sf.started = false;
+    finishPending(null);
+    // Proses bisa keluar (mis. FEN ditolak / OOM): minta MainActivity meluncurkan ulang
+    const b = (typeof window.stockfishBridge !== 'undefined') ? window.stockfishBridge : null;
+    if (b && typeof b.restart === 'function') {
+      setTimeout(() => b.restart(), 300);
+      startHandshakePoll();
+    }
+  };
+
+  // plan: { minDepth, maxDepth, minThinkMs, softMs } — tanpa movetime; plafon aman 60 dtk
+  window.sfSearch = function (fen, plan, onInfo, onProgress) {
     if (sf.pending) window.sfCancel();
     return new Promise(resolve => {
       sf.info = {};
@@ -80,6 +92,7 @@
       sf.lastInfoAt = 0;
       const p = {
         onInfo: onInfo || null,
+        onProgress: onProgress || null,
         resolve: resolve,
         plan: plan,
         t0: now(),
@@ -159,6 +172,21 @@
       }
       return;
     }
+    if (line.indexOf('info depth ') === 0 && line.indexOf(' currmove ') > 0) {
+      const p = sf.pending;
+      if (p && p.onProgress) {
+        const dm = /depth (\d+)/.exec(line);
+        const cm = /currmove (\S+)/.exec(line);
+        if (dm && cm) {
+          const nowMs = now();
+          if (nowMs - sf.lastInfoAt >= 250) {
+            sf.lastInfoAt = nowMs;
+            p.onProgress({ depth: parseInt(dm[1], 10), uci: cm[1] });
+          }
+        }
+      }
+      return;
+    }
     if (line.indexOf('info ') === 0) {
       const dm = /depth (\d+)/.exec(line);
       const sm = /score (cp|mate) (-?\d+)/.exec(line);
@@ -228,13 +256,17 @@
   };
 
   // Tunggu hingga MainActivity selesai meluncurkan proses Stockfish, lalu handshake UCI.
-  const start = Date.now();
-  const poll = setInterval(() => {
-    if (bridge()) {
-      clearInterval(poll);
-      sf.handshake();
-    } else if (Date.now() - start > 15000) {
-      clearInterval(poll);
-    }
-  }, 100);
+  function startHandshakePoll() {
+    const start = Date.now();
+    const poll = setInterval(() => {
+      if (bridge()) {
+        clearInterval(poll);
+        sf.handshake();
+      } else if (Date.now() - start > 15000) {
+        clearInterval(poll);
+      }
+    }, 100);
+  }
+  window.startHandshakePoll = startHandshakePoll;
+  startHandshakePoll();
 })();

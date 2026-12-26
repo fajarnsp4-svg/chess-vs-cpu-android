@@ -432,7 +432,8 @@ async function cpuMove(token){
   }
 
   const t0 = performance.now();
-  const res = await sfSearch(boardToFen(), sfPlan(), info=>{
+  const fen = boardToFen(), plan = sfPlan();
+  const onInfo = info=>{
     if(myToken !== gameToken) return;
     lastSearchInfo = 'd' + info.depth + ' · ' + info.nodes + 'n';
     lastSearchVal = info.score;
@@ -442,7 +443,20 @@ async function cpuMove(token){
       ms: Math.round(performance.now()-t0),
       best: cands[0] && cands[0].m
     });
-  });
+  };
+  const onProgress = prog=>{
+    if(myToken !== gameToken) return;
+    thinkingEl.textContent = 'Stockfish 19 berpikir... d' + prog.depth + ' · ' + prog.uci.toUpperCase();
+  };
+  let res = null;
+  for(let attempt=0; attempt<2 && !res; attempt++){
+    if(attempt>0){
+      thinkingEl.textContent = 'Mengulang Stockfish 19...';
+      if(!(await sfWaitReady(10000)) || myToken !== gameToken) return;
+    }
+    thinkingEl.textContent = 'Stockfish 19 berpikir...';
+    res = await sfSearch(fen, plan, onInfo, onProgress);
+  }
   if(myToken !== gameToken || !res) return;
   const m = uciToMove(res.uci);
   if(!m){

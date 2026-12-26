@@ -8,7 +8,7 @@ Game catur lawan **Stockfish 19 Full** untuk Android. Dibungkus sebagai aplikasi
 - Multi-thread (2–4 thread sesuai jumlah core, Hash 256 MB), **MultiPV 1 (kekuatan penuh)**; panah kandidat diambil dari riwayat langkah terbaik antar-kedalaman
 - **Pencarian dinamis tanpa `movetime`**: kedalaman adaptif 22–30 sesuai fase & kompleksitas posisi (`go depth`), minimal berpikir 3–4,5 dtk dan tidak berhenti sebelum kedalaman minimum 18+; setelah itu berhenti bila evaluasi benar-benar stabil (3 kedalaman berturut-turut, selisih ≤ 6 cp), dengan plafon aman **60 detik** bila posisi benar-benar keras
 - Aturan & validasi langkah di sisi klien (legal moves, rokade, en passant, promosi, skak/skakmat/remis, pengulangan 3x, material tidak cukup, 50 langkah); `bestmove` dari Stockfish dipetakan ke langkah legal sebelum dieksekusi
-- Visualisasi proses mikir: panah kandidat langsung di papan (hijau = terbaik sementara, kuning = 2 alternatif) + status `Stockfish 19 dN - langkah · ms · node` yang **tetap tertampil setelah langkah selesai**
+- Visualisasi proses mikir: status `Stockfish 19 berpikir... dN · currmove` langsung diperbarui saat mendalam + panah kandidat di papan dari riwayat kedalaman + status `Stockfish 19 dN - langkah · ms · node` yang **tetap tertampil setelah langkah selesai**; biner otomatis diulang bila proses berhenti tak terduga
 - Tombol putar papan, Undo, highlight merah menyala untuk langkah terakhir
 - Promosi pion (pilih menteri/benteng/gajah/kuda)
 - Efek suara offline (klip WAV tertanam, diputar via HTML5 Audio: klik langkah, tangkap, rokade, skak, akhir partai) + tombol mute di judul
