@@ -131,9 +131,12 @@
         <option value="2" selected>Sedang</option>
         <option value="3">Sulit</option>
         <option value="4">Sangat Sulit</option>
-        <option value="5">Max</option>
+        <option value="5">Level 5</option>
         <option value="6">Level 6</option>
-        <option value="7">Level 7 (Paksa)</option>
+        <option value="7">Level 7</option>
+        <option value="8">Level 8</option>
+        <option value="9">Level 9</option>
+        <option value="10" selected>Level 10 (Max)</option>
       </select>
     </div>
     <div>
@@ -448,6 +451,7 @@ function resultText(){
   return null;
 }
 /* ===== Evaluation + AI ===== */
+/* ===== Fast Evaluation + AI ===== */
 function evaluate(b){
   let score = 0;
   let wBish=0,bBish=0;
@@ -460,22 +464,21 @@ function evaluate(b){
     const idxW = r*8+c;
     const idxB = (7-r)*8+c;
     v += table ? (color==='w'?table[idxW]:table[idxB]) : 0;
-    // pawn structure small bonuses
     if(t==='p'){
-      // passed pawn bonus
       const dir = color==='w' ? -1 : 1;
-      let blocked=false, doubled=false;
+      let doubled=false;
       for(let rr=r+dir; rr>=0 && rr<8; rr+=dir){
-        const pp=b[rr][c]; if(pp && typeOf(pp)==='p' && colorOf(pp)===color) {doubled=true; break;}
+        const pp=b[rr][c];
+        if(pp && typeOf(pp)==='p' && colorOf(pp)===color){ doubled=true; break; }
       }
+      // passed pawn
       let passed=true;
-      for(let rr=r+dir; rr>=0 && rr<8; rr+=dir){
+      for(let rr=r+dir; rr>=0 && rr<8 && passed; rr+=dir){
         for(let dc=-1; dc<=1; dc++){
           const cc=c+dc; if(!inBounds(rr,cc)) continue;
           const pp=b[rr][cc];
           if(pp && pp[0]!==color && pp[1].toLowerCase()==='p'){ passed=false; break; }
         }
-        if(!passed) break;
       }
       if(passed) v += 20 + (color==='w' ? (6-r)*6 : (r-1)*6);
       if(doubled) v -= 12;
@@ -483,7 +486,10 @@ function evaluate(b){
       let iso=true;
       for(const dc of [-1,1]){
         const cc=c+dc; if(!inBounds(r,cc)) continue;
-        for(let rr=0;rr<8;rr++){ const pp=b[rr][cc]; if(pp && pp[0]===color && pp[1].toLowerCase()==='p'){ iso=false; break; } }
+        for(let rr=0;rr<8;rr++){
+          const pp=b[rr][cc];
+          if(pp && pp[0]===color && pp[1].toLowerCase()==='p'){ iso=false; break; }
+        }
         if(!iso) break;
       }
       if(iso) v -= 10;
@@ -493,10 +499,6 @@ function evaluate(b){
   }
   if(wBish>=2) score += 30;
   if(bBish>=2) score -= 30;
-  // mobility small bonus
-  const wm = genMoves(b,'w',{castling:{wK:false,wQ:false,bK:false,bQ:false},ep:null,halfmove:0,fullmove:1}).length;
-  const bm = genMoves(b,'b',{castling:{wK:false,wQ:false,bK:false,bQ:false},ep:null,halfmove:0,fullmove:1}).length;
-  score += (wm - bm) * 2;
   return score;
 }
 
@@ -815,81 +817,69 @@ function updateStatus(){
   }
 }
 
-function cpuMove(){
-  if(gameOver || turn!==cpuSide) return;
-  const level = parseInt(document.getElementById('level').value,10);
-  thinkingEl.textContent = 'CPU mikir...';
-  // yield to UI then compute
-  setTimeout(()=>{
-    const t0 = performance.now();
-    let move = null;
-    if(level >= 4){
-      // Level 4: depth 4, 1.5s. Level 5: depth 5, 3.5s. Level 6: depth 6, 8s. Level 7 (Paksa): depth 7, 20s.
-      let maxDepth = 4, budget = 1500;
-      if(level === 5){ maxDepth = 5; budget = 3500; }
-      else if(level === 6){ maxDepth = 6; budget = 8000; }
-      else if(level >= 7){ maxDepth = 7; budget = 20000; }
-      move = pickCpuMoveIterative(maxDepth, budget);
-    } else {
-      move = pickCpuMove(level);
-    }
-    const dt = Math.round(performance.now()-t0);
-    if(!move){
-      thinkingEl.textContent=''; updateStatus(); return;
-    }
-    moveHistory.push(cloneState());
-    applyMove(move);
-    thinkingEl.textContent = 'CPU ('+dt+' ms)';
-    render();
-    updateStatus();
-  }, 30);
-}
-
 let searchNodes = 0;
 let searchDeadline = 0;
+let lastSearchInfo = '';
 
-function minimaxTimed(b, state, depth, alpha, beta, color, ply, maxPly){
-  searchNodes++;
-  if((searchNodes & 1023) === 0 && performance.now() > searchDeadline) return null; // time cut
-  const moves = legalMoves(b,color,state);
-  if(moves.length===0){
-    if(inCheck(b,color)) return (color==='w' ? -100000 + ply : 100000 - ply);
-    return 0;
+/* Zobrist + transposition table */
+let Z1=[],Z2=[];
+(function(){
+  let s=0x6d2b79f5;
+  function rnd(){
+    s = Math.imul(s ^ (s>>>15), 1 | s); s ^= s + Math.imul(s ^ (s>>>7), 61 | s);
+    return (s ^ (s>>>14)) >>> 0;
   }
-  if(state.halfmove >= 100) return 0;
-  if(depth===0){
-    const qd = maxPly >= 7 ? 12 : (maxPly >= 5 ? 10 : (maxPly >= 4 ? 8 : 5));
-    return quiescenceTimed(b,state,alpha,beta,color, qd);
+  for(let i=0;i<768;i++){ Z1.push(rnd()); Z2.push(rnd()); }
+})();
+function pIdx(p){ return (p[0]==='w'?0:6) + 'PNBRQK'.indexOf(p[1]); }
+function boardHash(b){
+  let h1=0,h2=0;
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++){
+    const p=b[r][c]; if(!p) continue;
+    const k=pIdx(p)*64 + r*8 + c;
+    h1 ^= Z1[k]; h2 ^= Z2[k];
   }
-  const ordered = orderMoves(moves,b);
-  if(color==='w'){
-    let best = -Infinity;
-    for(const m of ordered){
-      const res = makeMoveOn(b,m,state);
-      const val = minimaxTimed(res.b,res.state,depth-1,alpha,beta,'b',ply+1,maxPly);
-      if(val===null) return null;
-      if(val>best) best=val;
-      if(val>alpha) alpha=val;
-      if(beta<=alpha) break;
-    }
-    return best;
-  } else {
-    let best = Infinity;
-    for(const m of ordered){
-      const res = makeMoveOn(b,m,state);
-      const val = minimaxTimed(res.b,res.state,depth-1,alpha,beta,'w',ply+1,maxPly);
-      if(val===null) return null;
-      if(val<best) best=val;
-      if(val<beta) beta=val;
-      if(beta<=alpha) break;
-    }
-    return best;
+  return h1 + ':' + h2;
+}
+const TT = new Map();
+const TT_EXACT=0, TT_LOWER=1, TT_UPPER=2;
+const killers = [];
+const historyTbl = [new Int32Array(512), new Int32Array(512)];
+
+function hasNonPawn(b,color){
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++){
+    const p=b[r][c];
+    if(p && p[0]===color && p[1]!=='P' && p[1]!=='p' && p[1]!=='K' && p[1]!=='k') return true;
   }
+  return false;
+}
+function moveOrderScore(m,b,ttMove,ply,color){
+  if(sameMove(m,ttMove)) return 1000000;
+  let s=0;
+  const p=b[m.from.r][m.from.c];
+  const target=b[m.to.r][m.to.c];
+  if(target || m.ep){
+    const victim = m.ep ? 'p' : typeOf(target);
+    s += 10000 + 10*(VAL[victim]||100) - (VAL[typeOf(p)]||0);
+  }
+  if(m.promo) s += 9000 + (VAL[m.promo]||0);
+  if(m.castle) s += 500;
+  const k = killers[ply];
+  if(k){ if(sameMove(m,k[0])) s += 8000; else if(sameMove(m,k[1])) s += 7000; }
+  s += historyTbl[color==='w'?0:1][m.from.r*64 + m.from.c*8 + m.to.c];
+  const cr=Math.abs(3.5-m.to.r), cc=Math.abs(3.5-m.to.c);
+  s += Math.round((4-cr-cc)*3);
+  return s;
+}
+function orderMovesFast(moves,b,ttMove,ply,color){
+  const arr = moves.map(m=>({m,s:moveOrderScore(m,b,ttMove,ply,color)}));
+  arr.sort((x,y)=>y.s-x.s);
+  return arr;
 }
 
 function quiescenceTimed(b, state, alpha, beta, color, depth){
   searchNodes++;
-  if((searchNodes & 1023) === 0 && performance.now() > searchDeadline) return null;
+  if((searchNodes & 511) === 0 && performance.now() > searchDeadline) return null;
   const stand = evaluate(b);
   if(color==='w'){
     if(stand >= beta) return beta;
@@ -898,64 +888,216 @@ function quiescenceTimed(b, state, alpha, beta, color, depth){
     if(stand <= alpha) return alpha;
     if(stand < beta) beta = stand;
   }
-  if(depth===0) return stand;
-  let moves = legalMoves(b,color,state).filter(m=>m.capture || m.promo);
-  moves = orderMoves(moves,b);
-  if(moves.length===0) return stand;
+  if(depth<=0) return stand;
+  // Delta pruning: skip hopeless captures
+  if(stand + 1050 < alpha) return alpha;
+  if(stand - 1050 > beta) return beta;
+
+  const st = {castling:state.castling, ep:state.ep, halfmove:state.halfmove, fullmove:state.fullmove};
+  const all = legalMoves(b,color,st).filter(m=>m.capture || m.promo);
+  if(all.length===0) return stand;
+  const ordered = orderMovesFast(all,b,null,30,color);
   if(color==='w'){
     let value = stand;
-    for(const m of moves){
-      const res = makeMoveOn(b,m,state);
+    for(const {m} of ordered){
+      const res = makeMoveOn(b,m,st);
       const v = quiescenceTimed(res.b,res.state,alpha,beta,'b',depth-1);
       if(v===null) return null;
-      value = Math.max(value, v);
-      alpha = Math.max(alpha,value);
+      if(v>value) value=v;
+      if(value>alpha) alpha=value;
       if(alpha>=beta) break;
     }
     return value;
   } else {
     let value = stand;
-    for(const m of moves){
-      const res = makeMoveOn(b,m,state);
+    for(const {m} of ordered){
+      const res = makeMoveOn(b,m,st);
       const v = quiescenceTimed(res.b,res.state,alpha,beta,'w',depth-1);
       if(v===null) return null;
-      value = Math.min(value, v);
-      beta = Math.min(beta,value);
+      if(v<value) value=v;
+      if(value<beta) beta=value;
       if(alpha>=beta) break;
     }
     return value;
   }
 }
 
+function minimaxTimed(b, state, depth, alpha, beta, color, ply, maxPly, allowNull){
+  searchNodes++;
+  if((searchNodes & 511) === 0 && performance.now() > searchDeadline) return null;
+  const checked = inCheck(b,color);
+  const origAlpha = alpha;
+
+  // Check extension (bounded) so tactics aren't missed at leaves
+  if(checked && ply < maxPly + 4) depth++;
+  if(depth<=0 && !checked){
+    const qd = maxPly >= 8 ? 10 : (maxPly >= 5 ? 8 : 5);
+    return quiescenceTimed(b,state,alpha,beta,color,qd);
+  }
+
+  if(state.halfmove >= 100) return 0;
+  const key = boardHash(b);
+  const tt = TT.get(key);
+  let ttMove = null;
+  if(tt){
+    ttMove = tt.m;
+    if(tt.d >= depth && Math.abs(tt.val) < 90000){
+      if(tt.f === TT_EXACT) return tt.val;
+      if(tt.f === TT_LOWER && tt.val >= beta) return tt.val;
+      if(tt.f === TT_UPPER && tt.val <= alpha) return tt.val;
+    }
+  }
+
+  // Null-move pruning
+  if(allowNull && !checked && depth>=3 && beta < 90000 && hasNonPawn(b,color)){
+    const nullState = {castling:{...state.castling}, ep:null, halfmove:state.halfmove+1, fullmove:state.fullmove};
+    const R = depth >= 6 ? 3 : 2;
+    const nv = minimaxTimed(b,nullState,depth-1-R,beta-1,beta,color==='w'?'b':'w',ply+1,maxPly,false);
+    if(nv===null) return null;
+    if(nv >= beta) return beta;
+  }
+
+  const st = {castling:state.castling, ep:state.ep, halfmove:state.halfmove, fullmove:state.fullmove};
+  const moves = legalMoves(b,color,st);
+  if(moves.length===0){
+    if(checked) return (color==='w' ? -100000 + ply : 100000 - ply);
+    return 0;
+  }
+  const ordered = orderMovesFast(moves,b,ttMove,ply,color);
+  const hist = historyTbl[color==='w'?0:1];
+  let best = color==='w' ? -Infinity : Infinity;
+  let bestM = ordered[0].m;
+  let first = true;
+
+  for(const {m} of ordered){
+    const res = makeMoveOn(b,m,st);
+    let val;
+    if(first){
+      val = minimaxTimed(res.b,res.state,depth-1,alpha,beta,color==='w'?'b':'w',ply+1,maxPly,true);
+      first = false;
+    } else {
+      // PVS zero-window scout
+      val = minimaxTimed(res.b,res.state,depth-1,alpha,alpha+1,color==='w'?'b':'w',ply+1,maxPly,true);
+      if(val!==null && val>alpha && val<beta){
+        val = minimaxTimed(res.b,res.state,depth-1,alpha,beta,color==='w'?'b':'w',ply+1,maxPly,true);
+      }
+    }
+    if(val===null) return null;
+    if(color==='w'){
+      if(val>best){ best=val; bestM=m; }
+      if(val>alpha) alpha=val;
+      if(beta<=alpha){
+        if(!m.capture && !m.promo){
+          if(!killers[ply]) killers[ply]=[null,null];
+          if(!sameMove(m,killers[ply][0])){ killers[ply][1]=killers[ply][0]; killers[ply][0]=m; }
+          hist[m.from.r*64+m.from.c*8+m.to.c] += depth*depth;
+          if(hist[m.from.r*64+m.from.c*8+m.to.c] > 50000){
+            for(let i=0;i<512;i++) hist[i] >>= 1;
+          }
+        }
+        break;
+      }
+    } else {
+      if(val<best){ best=val; bestM=m; }
+      if(val<beta) beta=val;
+      if(beta<=alpha){
+        if(!m.capture && !m.promo){
+          if(!killers[ply]) killers[ply]=[null,null];
+          if(!sameMove(m,killers[ply][0])){ killers[ply][1]=killers[ply][0]; killers[ply][0]=m; }
+          hist[m.from.r*64+m.from.c*8+m.to.c] += depth*depth;
+          if(hist[m.from.r*64+m.from.c*8+m.to.c] > 50000){
+            for(let i=0;i<512;i++) hist[i] >>= 1;
+          }
+        }
+        break;
+      }
+    }
+  }
+  const flag = best <= origAlpha ? TT_UPPER : (best >= beta ? TT_LOWER : TT_EXACT);
+  if(TT.size > 150000) TT.clear();
+  TT.set(key, {d:depth, val:best, f:flag, m:bestM});
+  return best;
+}
+
 function pickCpuMoveIterative(maxDepth, timeMs){
-  // iterative deepening; keeps best from last completed depth
   const state0 = {castling:{...castling}, ep: ep?{...ep}:null, halfmove, fullmove};
   let moves = legalMoves(board, cpuSide, state0);
   if(moves.length===0) return null;
-  let best = orderMoves(moves, board)[0];
-  searchDeadline = performance.now() + (timeMs || 1500);
+  TT.clear();
+  killers.length = 0;
+  historyTbl[0].fill(0); historyTbl[1].fill(0);
+  searchDeadline = performance.now() + timeMs;
   searchNodes = 0;
-  for(let depth=2; depth<=maxDepth; depth++){
+  let best = orderMovesFast(moves, board, null, 0, cpuSide)[0].m;
+  let completedDepth = 0;
+
+  for(let depth=1; depth<=maxDepth; depth++){
+    let alpha = -Infinity, beta = Infinity;
     let bestVal = cpuSide==='w' ? -Infinity : Infinity;
     let bestM = null;
-    const ordered = orderMoves(moves, board);
-    // put previous best first
-    ordered.sort((a,bm)=> (sameMove(a,best)?-1:0) - (sameMove(bm,best)?-1:0));
+    const ordered = orderMovesFast(moves, board, best, 0, cpuSide);
     let completed = true;
-    for(const m of ordered){
+    for(const {m} of ordered){
       const res = makeMoveOn(board,m,state0);
-      const val = minimaxTimed(res.b,res.state,depth-1,-Infinity,Infinity, cpuSide==='w'?'b':'w', 1, depth);
+      const nextColor = cpuSide==='w'?'b':'w';
+      let val;
+      if(bestM === null){
+        val = minimaxTimed(res.b,res.state,depth-1,alpha,beta,nextColor,1,depth,true);
+      } else {
+        val = minimaxTimed(res.b,res.state,depth-1,alpha,alpha+1,nextColor,1,depth,true);
+        if(val!==null && val>alpha && val<beta){
+          val = minimaxTimed(res.b,res.state,depth-1,alpha,beta,nextColor,1,depth,true);
+        }
+      }
       if(val===null){ completed = false; break; }
-      if(cpuSide==='w'){ if(val>bestVal){bestVal=val; bestM=m;} }
-      else { if(val<bestVal){bestVal=val; bestM=m;} }
+      if(cpuSide==='w'){
+        if(val>bestVal){ bestVal=val; bestM=m; }
+        if(val>alpha) alpha=val;
+      } else {
+        if(val<bestVal){ bestVal=val; bestM=m; }
+        if(val<beta) beta=val;
+      }
     }
-    if(bestM) best = bestM;
     if(!completed) break;
-    // if found forced mate, stop early
-    if(Math.abs(bestVal) > 90000) break;
+    if(bestM) best = bestM;
+    completedDepth = depth;
+    if(Math.abs(bestVal) > 90000) break; // mate found
+    if(performance.now() >= searchDeadline) break;
   }
+  lastSearchInfo = 'd' + completedDepth + ' · ' + searchNodes + 'n';
   return best;
 }
+
+function cpuMove(){
+  if(gameOver || turn!==cpuSide) return;
+  const level = parseInt(document.getElementById('level').value,10);
+  thinkingEl.textContent = 'CPU mikir...';
+  setTimeout(()=>{
+    const t0 = performance.now();
+    // Optimized search: much faster per node, so higher depth with shorter budget.
+    // Level 4..10: depth 4..10, time budgets 0.6s .. 8s.
+    const cfg = {
+      4:  [4, 600],
+      5:  [5, 900],
+      6:  [6, 1300],
+      7:  [7, 2000],
+      8:  [8, 3000],
+      9:  [9, 4500],
+      10: [10, 7000]
+    }[level] || [4, 600];
+    let move = (level >= 4) ? pickCpuMoveIterative(cfg[0], cfg[1]) : pickCpuMove(level);
+    const dt = Math.round(performance.now()-t0);
+    if(!move){
+      thinkingEl.textContent=''; updateStatus(); return;
+    }
+    moveHistory.push(cloneState());
+    applyMove(move);
+    thinkingEl.textContent = level >= 4 ? ('CPU ' + lastSearchInfo + ' · ' + dt + 'ms') : ('CPU ('+dt+' ms)');
+    render();
+    updateStatus();
+  }, 20);
+}
+
 function sameMove(a,b){ return a && b && a.from.r===b.from.r && a.from.c===b.from.c && a.to.r===b.to.r && a.to.c===b.to.c && (a.promo||'')===(b.promo||''); }
 
 document.getElementById('newGame').addEventListener('click', ()=>{

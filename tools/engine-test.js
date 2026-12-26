@@ -1,0 +1,69 @@
+const fs = require('fs');
+const vm = require('vm');
+
+const html = fs.readFileSync('app/src/main/assets/index.html', 'utf8');
+const js = html.split('<script>')[1].split('</script>')[0];
+
+function makeEl(id) {
+  return {
+    id, innerHTML: '', textContent: '', value: id === 'side' ? 'w' : '10',
+    selectedIndex: 0, options: [], dataset: {},
+    style: { setProperty() {} },
+    classList: { add() {}, remove() {} },
+    addEventListener() {}, appendChild() {},
+    scrollTop: 0, scrollHeight: 0
+  };
+}
+const els = {};
+const document = {
+  getElementById(id) { return els[id] || (els[id] = makeEl(id)); },
+  createElement() { return makeEl('tmp'); }
+};
+const ctx = { document, performance: { now: () => Date.now() }, console, Math, Map, Int32Array };
+vm.createContext(ctx);
+vm.runInContext(js, ctx, { filename: 'index.html' });
+
+const check = `
+function perft(b, color, st, depth){
+  if(depth===0) return 1;
+  const ms = legalMoves(b, color, st);
+  if(depth===1) return ms.length;
+  let n=0;
+  for(const m of ms){ const r=makeMoveOn(b,m,st); n+=perft(r.b, r.state, color==='w'?'b':'w', depth-1); }
+  return n;
+}
+const st0 = {castling:{wK:true,wQ:true,bK:true,bQ:true}, ep:null, halfmove:0, fullmove:1};
+const b0 = initialBoard();
+const p1 = perft(b0,'w',st0,1), p2 = perft(b0,'w',st0,2), p3 = perft(b0,'w',st0,3);
+console.log('perft:', p1, p2, p3);
+if(p1!==20 || p2!==400 || p3!==8902) throw new Error('perft mismatch');
+if(evaluate(b0)!==0) throw new Error('initial eval != 0: '+evaluate(b0));
+
+// Kiwipete position perft(2)=2039 (castling, en passant, pins)
+const kiwi = [
+  ['bR','bN',null,null,'bK',null,null,'bR'],
+  ['bP','bP','bP',null,null,'bP','bP','bP'],
+  [null,'bN',null,null,null,null,'bQ',null],
+  [null,null,'bB',null,'bP',null,null,null],
+  [null,null,null,'wP','wN',null,null,null],
+  [null,null,null,null,null,'wN',null,null],
+  ['wP','wP','wP',null,null,null,'wP','wP'],
+  ['wR',null,'wB','wQ','wK',null,null,'wR']
+];
+const stK = {castling:{wK:true,wQ:true,bK:true,bQ:true}, ep:null, halfmove:0, fullmove:1};
+const kp1 = perft(kiwi,'w',stK,1), kp2 = perft(kiwi,'w',stK,2);
+console.log('kiwipete perft:', kp1, kp2);
+if(kp1!==48 || kp2!==2039) throw new Error('kiwipete perft mismatch');
+
+// search smoke test: level up to 10, short budget
+for(const lvl of [5, 7, 10]){
+  const t0 = performance.now();
+  const m = pickCpuMoveIterative(lvl, 600);
+  const ms = legalMoves(board, cpuSide, {castling:{...castling}, ep:ep?{...ep}:null, halfmove, fullmove});
+  if(!m) throw new Error('no move at level '+lvl);
+  if(!ms.some(x=>sameMove(x,m))) throw new Error('illegal move at level '+lvl);
+  console.log('level',lvl,'->',squareName(m.from.r,m.from.c)+squareName(m.to.r,m.to.c),lastSearchInfo,'in',Math.round(performance.now()-t0),'ms');
+}
+console.log('ENGINE TEST OK');
+`;
+vm.runInContext(check, ctx, { filename: 'engine-test.js' });

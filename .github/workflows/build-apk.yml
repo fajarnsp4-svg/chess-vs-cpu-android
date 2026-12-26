@@ -29,6 +29,9 @@ jobs:
         with:
           gradle-version: 8.7
 
+      - name: Test chess engine (perft + search)
+        run: node tools/engine-test.js
+
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
 

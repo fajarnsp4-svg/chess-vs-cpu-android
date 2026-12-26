@@ -4,8 +4,8 @@ Game catur sederhana lawan CPU untuk Android. Dibungkus sebagai aplikasi WebView
 
 ## Fitur
 - Main sebagai Putih atau Hitam
-- Level CPU: Mudah, Sedang, Sulit, Sangat Sulit, Max
-- Mesin catur minimax + alpha-beta + quiescence search (iterative deepening untuk level tinggi)
+- Level CPU: 1–10 (Mudah → Level 10 / Max)
+- Mesin catur minimax + alpha-beta + PVS + transposition table + killer/history + null-move + quiescence, iterative deepening dengan budget waktu (Level 10: depth 10, ~7 detik maks)
 - Undo, highlight langkah terakhir, deteksi skak/skakmat/remis
 - Promosi pion (pilih menteri/benteng/gajah/kuda)
 - Offline (tanpa izin internet)
