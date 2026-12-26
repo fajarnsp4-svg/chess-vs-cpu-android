@@ -65,8 +65,8 @@ for(const lvl of [5, 7, 10]){
   if(!ms.some(x=>sameMove(x,m))) throw new Error('illegal move at level '+lvl);
   console.log('level',lvl,'->',squareName(m.from.r,m.from.c)+squareName(m.to.r,m.to.c),lastSearchInfo,'in',Math.round(performance.now()-t0),'ms');
 }
-const dm = lastSearchInfo.match(/d(\d+)/);
-if(!dm || Number(dm[1]) < 4) throw new Error('depth too low for optimized engine: '+lastSearchInfo);
+const reachedDepth = parseInt(String(lastSearchInfo).slice(1), 10);
+if(!(reachedDepth >= 4)) throw new Error('depth too low for optimized engine: '+lastSearchInfo+' (parsed '+reachedDepth+')');
 
 // Mate in 1: 6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1 -> Re8#
 board = [
