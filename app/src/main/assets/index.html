@@ -55,28 +55,6 @@
   .sq.thinking-to { box-shadow: inset 0 0 0 5px #00e676, inset 0 0 22px rgba(0,230,118,0.6); animation: thinkPulse 0.9s ease-in-out infinite; }
   @keyframes thinkPulse { 0%,100% { filter: brightness(1); } 50% { filter: brightness(1.22); } }
   #arrowLayer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 5; }
-  #thinkBubble {
-    position: absolute; bottom: 8px; left: 8px; right: 8px; z-index: 6;
-    background: rgba(15,15,15,0.86); color: #fff; border: 1px solid #4caf50;
-    border-radius: 8px; padding: 7px 10px; font-size: 12px; line-height: 1.45;
-    font-family: ui-monospace, Menlo, Consolas, monospace; pointer-events: none;
-    display: none; box-shadow: 0 3px 12px rgba(0,0,0,0.5);
-  }
-  #thinkBubble.show { display: block; }
-  #thinkBubble .cand { color: #a5d6a7; }
-  #thinkBubble .cand.alt { color: #ffe082; }
-  #thinkPositions {
-    position: absolute; top: 8px; right: 8px; z-index: 6;
-    width: 46%; max-height: 55%; overflow-y: auto;
-    background: rgba(15,15,15,0.84); color: #ddd;
-    border: 1px solid rgba(255,193,7,0.7); border-radius: 8px;
-    padding: 5px 7px; font-size: 10px; line-height: 1.45;
-    font-family: ui-monospace, Menlo, Consolas, monospace;
-    display: none; box-shadow: 0 3px 12px rgba(0,0,0,0.5);
-  }
-  #thinkPositions.show { display: block; }
-  #thinkPositions .hd { color: #ffd54f; font-weight: 700; border-bottom: 1px solid #555; margin-bottom: 3px; padding-bottom: 2px; }
-  #thinkPositions .best { color: #a5d6a7; }
   .sq.check { background: radial-gradient(ellipse at center, #ff0000 0%, rgba(255,0,0,0.5) 40%, transparent 75%) , var(--sqbg); }
   .sq .dot {
     width: 28%; height: 28%; background: var(--move); border-radius: 50%;
@@ -136,7 +114,6 @@
 
   <div class="status-bar">
     <div id="status">Giliran kamu (Putih)</div>
-    <div id="thinking"></div>
   </div>
 
   <div class="board-wrap">
@@ -151,8 +128,6 @@
         </marker>
       </defs>
     </svg>
-    <div id="thinkBubble"></div>
-    <div id="thinkPositions"></div>
     <div id="promoModal" class="promo-modal">
       <div class="promo-box">
         <p>Pilih promosi</p>
@@ -688,27 +663,9 @@ function pickCpuMove(level){
 /* ===== UI ===== */
 const boardEl = document.getElementById('board');
 const statusEl = document.getElementById('status');
-const thinkingEl = document.getElementById('thinking');
 const movesEl = document.getElementById('moves');
 const arrowLayer = document.getElementById('arrowLayer');
-const thinkBubble = document.getElementById('thinkBubble');
-const thinkPositions = document.getElementById('thinkPositions');
 let thinkingArrows = []; // [{m, val}] kandidat yang sedang dipertimbangkan CPU
-let positionLines = [];  // hingga 200 posisi/langkah yang dihitung CPU
-const MAX_POSITION_LINES = 200;
-function showPositions(info){
-  if(info && info.evals && info.evals.length){
-    for(const ev of info.evals){
-      positionLines.push('d' + info.depth + ' · ' + moveLabel(ev.m) + ' (' + ev.val + ')');
-    }
-    while(positionLines.length > MAX_POSITION_LINES) positionLines.shift();
-  }
-  const nodes = info ? info.nodes : 0;
-  const head = 'Posisi: ' + nodes + ' · ' + positionLines.length + ' langkah (maks ' + MAX_POSITION_LINES + ')';
-  thinkPositions.innerHTML = '<div class="hd">' + head + '</div>' + positionLines.join('<br>');
-  thinkPositions.scrollTop = thinkPositions.scrollHeight;
-  thinkPositions.classList.add('show');
-}
 function svgEl(tag, attrs){
   const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
   for(const k in attrs) e.setAttribute(k, attrs[k]);
@@ -739,26 +696,13 @@ function drawThinkingArrows(){
     }));
   });
 }
-function showThinking(cands, info){
+function setThinkingArrows(cands){
   thinkingArrows = cands || [];
-  if(!thinkingArrows.length){ clearThinking(); return; }
-  const top = thinkingArrows[0];
-  let html = 'CPU memikirkan <span class="cand">' + moveLabel(top.m) + '</span>';
-  if(info) html += ' · d' + info.depth + (info.type==='root' ? ' (' + info.done + '/' + info.total + ')' : '') + ' · ' + info.nodes + ' posisi';
-  if(thinkingArrows.length > 1){
-    html += '<br>kandidat lain: ' + thinkingArrows.slice(1).map(c =>
-      '<span class="cand alt">' + moveLabel(c.m) + '</span>').join(', ');
-  }
-  thinkBubble.innerHTML = html;
-  thinkBubble.classList.add('show');
-  render(); // render square highlights + arrows on board
+  render(); // render highlight kotak + panah di papan
 }
 function clearThinking(){
   thinkingArrows = [];
-  positionLines = [];
   drawThinkingArrows();
-  thinkBubble.classList.remove('show');
-  thinkPositions.classList.remove('show');
   // hapus highlight kotak dari render terakhir
   for(const sq of boardEl.querySelectorAll('.thinking-from,.thinking-to')) sq.classList.remove('thinking-from','thinking-to');
 }
@@ -923,7 +867,6 @@ function updateStatus(){
   if(res){
     statusEl.textContent = res;
     gameOver = true;
-    thinkingEl.textContent = '';
     return;
   }
   const check = inCheck(board, turn);
@@ -1163,7 +1106,6 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress){
     const ordered = orderMovesFast(moves, board, best, 0, cpuSide);
     let completed = true;
     const rootScores = [];
-    let reported = 0;
     for(let i=0; i<ordered.length; i++){
       const m = ordered[i].m;
       const res = makeMoveOn(board,m,state0);
@@ -1191,13 +1133,11 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress){
         if(val<bestVal){ bestVal=val; bestM=m; }
         if(val<beta) beta=val;
       }
-      // Yield so the UI can repaint the live thinking log and on-board arrows
+      // Yield so the UI can repaint the on-board candidate arrows
       if(onProgress && (performance.now()-lastYield > 120 || i===ordered.length-1)){
         const cands = rootScores.slice().sort((a,b)=> cpuSide==='w' ? b.val-a.val : a.val-b.val).slice(0,3);
         if(!cands.some(c=>sameMove(c.m, bestM||m))) cands.unshift({m:bestM||m, val:bestVal});
-        const evals = rootScores.slice(reported);
-        reported = rootScores.length;
-        onProgress({type:'root', depth, done:i+1, total:ordered.length, best:bestM||m, cands:cands.slice(0,3), evals, nodes:searchNodes, ms:Math.round(performance.now()-start)});
+        onProgress({cands:cands.slice(0,3)});
         await new Promise(r=>setTimeout(r,0));
         lastYield = performance.now();
       }
@@ -1207,8 +1147,7 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress){
     completedDepth = depth;
     if(onProgress){
       const cands = rootScores.slice().sort((a,b)=> cpuSide==='w' ? b.val-a.val : a.val-b.val).slice(0,3);
-      const evals = rootScores.slice(reported);
-      onProgress({type:'depth', depth, best, score:bestVal, cands, evals, nodes:searchNodes, ms:Math.round(performance.now()-start)});
+      onProgress({cands});
       await new Promise(r=>setTimeout(r,0));
       lastYield = performance.now();
     }
@@ -1219,17 +1158,11 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress){
   return best;
 }
 
-function moveLabel(m){
-  return m ? (squareName(m.from.r,m.from.c) + squareName(m.to.r,m.to.c) + (m.promo?'='+m.promo.toUpperCase():'')) : '-';
-}
-
 async function cpuMove(){
   if(gameOver || turn!==cpuSide) return;
   const level = parseInt(document.getElementById('level').value,10);
   clearThinking();
-  thinkingEl.textContent = 'CPU mikir...';
   await new Promise(r=>setTimeout(r,20));
-  const t0 = performance.now();
   const cfg = {
     4:  [4, 600],
     5:  [5, 900],
@@ -1243,29 +1176,19 @@ async function cpuMove(){
   let move = null;
   if(level >= 4){
     move = await pickCpuMoveIterative(cfg[0], cfg[1], info=>{
-      const label = moveLabel(info.best);
-      showThinking(info.cands, info);
-      showPositions(info);
-      if(info.type === 'depth'){
-        thinkingEl.textContent = 'CPU d' + info.depth + ' · ' + info.ms + 'ms';
-      } else {
-        thinkingEl.textContent = 'CPU d' + info.depth + ' (' + info.done + '/' + info.total + ') · ' + label + ' · ' + info.ms + 'ms';
-      }
+      setThinkingArrows(info.cands);
     });
   } else {
     move = pickCpuMove(level);
-    showThinking(move ? [{m:move, val:0}] : []);
-    showPositions({depth:level, nodes:1, evals: move ? [{m:move, val:0}] : []});
+    setThinkingArrows(move ? [{m:move, val:0}] : []);
     await new Promise(r=>setTimeout(r,320));
   }
-  const dt = Math.round(performance.now()-t0);
   if(!move){
-    clearThinking(); thinkingEl.textContent=''; updateStatus(); return;
+    clearThinking(); updateStatus(); return;
   }
   clearThinking();
   moveHistory.push(cloneState());
   applyMove(move);
-  thinkingEl.textContent = level >= 4 ? ('CPU ' + lastSearchInfo + ' · ' + dt + 'ms') : ('CPU ('+dt+' ms)');
   render();
   updateStatus();
 }
@@ -1294,7 +1217,7 @@ document.getElementById('undoBtn').addEventListener('click', ()=>{
   gameOver=false;
   selected=null; legalForSelected=[];
   clearThinking();
-  render(); updateStatus(); thinkingEl.textContent='';
+  render(); updateStatus();
 });
 
 function rebuildDisplayFromHistoryFallback(){
@@ -1341,11 +1264,7 @@ document.getElementById('side').addEventListener('change', ()=>{
   clearThinking();
   resetGame();
 });
-document.getElementById('level').addEventListener('change', ()=>{
-  // no reset, just affects next CPU move
-  thinkingEl.textContent='Level: ' + document.getElementById('level').options[document.getElementById('level').selectedIndex].text;
-  setTimeout(()=>{ if(thinkingEl.textContent.startsWith('Level:')) thinkingEl.textContent=''; }, 1200);
-});
+// level change affects the next CPU move only
 
 // init
 moveListDisplay=[];

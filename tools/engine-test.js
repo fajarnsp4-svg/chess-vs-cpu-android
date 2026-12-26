@@ -92,13 +92,8 @@ const events = [];
 board = initialBoard(); turn='b'; cpuSide='b';
 castling={wK:true,wQ:true,bK:true,bQ:true}; ep=null; halfmove=0; fullmove=1;
 await pickCpuMoveIterative(4, 300, info=>events.push(info));
-if(!events.some(e=>e.type==='depth') || !events.some(e=>e.type==='root')) throw new Error('progress callback missing events');
-if(!events.some(e=>e.cands && e.cands.length)) throw new Error('progress callback missing candidates');
-if(!events.some(e=>e.evals && e.evals.length)) throw new Error('progress callback missing evaluated positions');
-console.log('progress events:', events.length);
-showPositions({depth:1, nodes:999, evals:Array.from({length:300},(_,i)=>({m:{from:{r:0,c:0},to:{r:0,c:1}},val:i}))});
-if(positionLines.length !== 200) throw new Error('position cap mismatch: ' + positionLines.length);
-clearThinking();
+if(!events.some(e=>e.cands && e.cands.length)) throw new Error('progress callback missing candidate arrows');
+console.log('arrow progress events:', events.length);
 
 console.log('ENGINE TEST OK');
 `;
