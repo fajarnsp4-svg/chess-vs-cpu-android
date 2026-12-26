@@ -69,8 +69,8 @@
     box-shadow: inset 0 0 0 6px var(--capture);
   }
   .piece { line-height: 1; filter: drop-shadow(0 1px 1px rgba(0,0,0,0.35)); pointer-events: none; }
-  .piece.w { color: #fff; text-shadow: 0 0 2px #000, 0 1px 2px rgba(0,0,0,0.6); }
-  .piece.b { color: #222; text-shadow: 0 0 1px rgba(255,255,255,0.25); }
+  .piece.w { color: #fff; -webkit-text-stroke: 1.4px #1b1b1b; text-shadow: 0 1px 2px rgba(0,0,0,0.55); }
+  .piece.b { color: #1e1e1e; -webkit-text-stroke: 0.6px rgba(255,255,255,0.3); text-shadow: 0 0 1px rgba(255,255,255,0.25); }
   .coords { position: absolute; font-size: 10px; font-weight: 700; opacity: 0.7; pointer-events: none; }
   .coords.file { bottom: 2px; right: 3px; }
   .coords.rank { top: 2px; left: 3px; }
@@ -104,6 +104,8 @@
     width: 56px; height: 56px; font-size: 34px; padding: 0; background: #444;
     border-radius: 10px; border: 2px solid #666;
   }
+  .promo-choices button.w { color: #fff; -webkit-text-stroke: 1.2px #1b1b1b; }
+  .promo-choices button.b { color: #1e1e1e; -webkit-text-stroke: 0.6px rgba(255,255,255,0.35); }
   .report-box { width: min(92vw, 420px); max-height: 82vh; overflow-y: auto; text-align: left; }
   .report-box p { text-align: center; }
   #reportBody { font-size: 13px; line-height: 1.5; margin-bottom: 10px; max-height: 58vh; overflow-y: auto; }
@@ -357,6 +359,7 @@ function showPromotion(moves){
   const color = turn;
   ['q','r','b','n'].forEach(pr=>{
     const btn=document.createElement('button');
+    btn.className = color;
     btn.textContent = PIECES[color + pr.toUpperCase()];
     btn.addEventListener('click', ()=>{
       const m = pendingPromo.find(x=>x.promo===pr);
@@ -420,7 +423,7 @@ function updateStatus(){
 
 /* ===== Stockfish 19 Full (native UCI, satu-satunya mesin CPU) ===== */
 // Kedalaman adaptif tanpa movetime: stop hanya bila >=3 kedalaman konsisten (spread <=4 cp),
-// dengan plafon keras 30 dtk (waktu pemain dipakai lewat pondering).
+// dengan plafon keras 20 dtk (waktu pemain dipakai lewat pondering).
 function sfPlan(){
   const st = {castling,ep,halfmove,fullmove};
   const legal = legalMoves(board, turn, st);
@@ -441,11 +444,11 @@ function sfPlan(){
   const softMs = Math.round(9000 + 6500*ph + (checked?2000:0) + Math.min(3000, captures*300));
   return {
     minDepth: Math.max(20, max - 3), maxDepth: max,
-    minThinkMs, softMs, maxThinkMs: 30000
+    minThinkMs, softMs, maxThinkMs: 20000
   };
 }
 
-/* ===== Pondering: memakai waktu pemain tanpa menaikkan plafon 30 dtk ===== */
+/* ===== Pondering: memakai waktu pemain tanpa menaikkan plafon 20 dtk ===== */
 let ponderEnabled = true;
 try{ ponderEnabled = localStorage.getItem('caturPonder') !== '0'; }catch(e){}
 let ponderHit = null;        // {token, promise} bila langkah pemain cocok dengan prediksi
@@ -479,7 +482,7 @@ function startPonder(expectedUci, ponderFen, baseFen){
   lastPonderPred = {baseFen: baseFen || boardToFen(), uci: expectedUci, fen: ponderFen};
   stopPonderTicker();
   thinkingEl.textContent = 'Stockfish 19 pondering...';
-  sfPonder(ponderFen, {maxThinkMs: 30000, maxDepth: 34}, expectedUci);
+  sfPonder(ponderFen, {maxThinkMs: 20000, maxDepth: 34}, expectedUci);
   ponderTicker = setInterval(()=>{
     const l = sfPonderLive();
     if(!l){ stopPonderTicker(); if(turn===playerSide && ponderEnabled) thinkingEl.textContent=''; return; }

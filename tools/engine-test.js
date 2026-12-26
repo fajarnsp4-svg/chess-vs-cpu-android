@@ -119,6 +119,12 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   console.log('kiwipete perft:', kp1, kp2);
   if (kp1 !== 48 || kp2 !== 2039) throw new Error('kiwipete perft mismatch');
 
+  // Bidak putih & hitam sama-sama glyph solid (tengah tidak bolong)
+  if (!ev('PIECES.wK === PIECES.bK && PIECES.wP === PIECES.bP && PIECES.wK.codePointAt(0) === 0x265A')) {
+    throw new Error('Glyph bidak putih masih berongga');
+  }
+  console.log('Glyph bidak solid OK');
+
   // FEN & pemetaan UCI
   ev(`board = initialBoard(); turn='w'; castling={wK:true,wQ:true,bK:true,bQ:true}; ep=null; halfmove=0; fullmove=1;`);
   const fen0 = ev('boardToFen()');
@@ -230,10 +236,10 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   }
   console.log('sfLive OK:', JSON.stringify(liveSnap));
 
-  // Rencana kedalaman tinggi + plafon keras 30 dtk (tanpa opsi 120 dtk)
+  // Rencana kedalaman tinggi + plafon keras 20 dtk (tanpa opsi 120 dtk)
   ev(`resetGame(); playerSide='w'; cpuSide='b';`);
   const plan = ev('sfPlan()');
-  if (plan.minDepth < 20 || plan.maxDepth < 24 || plan.maxThinkMs !== 30000) {
+  if (plan.minDepth < 20 || plan.maxDepth < 24 || plan.maxThinkMs !== 20000) {
     throw new Error('sfPlan tidak memenuhi target akurasi / plafon: ' + JSON.stringify(plan));
   }
   if (html.includes('maxAccBtn') || ev('typeof maxAccuracyMode') !== 'undefined') {
@@ -272,16 +278,16 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   ctx.stockfishBridge.uci = origUci;
   console.log('sfAnalyze OK: depth', aRes.depth, '| multipv', Object.keys(aRes.info).length, '| MultiPV 1 dipulihkan');
 
-  // Plafon keras 30 dtk juga berlaku untuk sfAnalyze
+  // Plafon keras 20 dtk juga berlaku untuk sfAnalyze
   const timeouts = [];
   const realSetTimeout = ctx.setTimeout;
   ctx.setTimeout = (fn, ms) => { timeouts.push(ms); return realSetTimeout(fn, ms); };
   await ev(`sfAnalyze('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',16,8)`);
   ctx.setTimeout = realSetTimeout;
-  if (!timeouts.includes(30000) || timeouts.some(ms => ms > 30000)) {
-    throw new Error('Plafon waktu melanggar 30 dtk: ' + JSON.stringify(timeouts));
+  if (!timeouts.includes(20000) || timeouts.some(ms => ms > 20000)) {
+    throw new Error('Plafon waktu melanggar 20 dtk: ' + JSON.stringify(timeouts));
   }
-  console.log('Plafon 30 dtk OK');
+  console.log('Plafon 20 dtk OK');
 
   // Posisi partai berjalan tersimpan & dipulihkan setelah app dihentikan/dibuka ulang
   ev(`resetGame(); saveLive(); board[6][4]=null;`);
@@ -297,7 +303,7 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   if (ponderFen !== 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1') {
     throw new Error('fenAfterUci salah: ' + ponderFen);
   }
-  const ponderProm = ev(`sfPonder('${ponderFen}', {maxThinkMs:30000, maxDepth:34}, 'c7c5')`);
+  const ponderProm = ev(`sfPonder('${ponderFen}', {maxThinkMs:20000, maxDepth:34}, 'c7c5')`);
   if (!ev('sfPonderMatch("c7c5")') || ev('sfPonderMatch("e7e5")')) {
     throw new Error('sfPonderMatch gagal membedakan prediksi');
   }
@@ -306,7 +312,7 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   }
   let hitResolved = false;
   ponderProm.then(() => { hitResolved = true; });
-  const hitRes = await ev(`sfPonderHit(sfPlan(), null, null, '${ponderFen}')`);
+  const hitRes = await ev(`sfPonderHit(Object.assign(sfPlan(),{maxThinkMs:20000}), null, null, '${ponderFen}')`);
   await new Promise(r => setImmediate(r));
   if (!hitResolved || !hitRes || hitRes.fen !== ponderFen || hitRes.depth < 30) {
     throw new Error('ponderhit gagal melanjutkan pencarian: ' + JSON.stringify(hitRes));
