@@ -155,6 +155,7 @@
     </div>
     <button id="newGame">Game Baru</button>
     <button id="undoBtn" class="secondary">Undo</button>
+    <button id="ponderBtn" class="secondary">Pondering: Aktif</button>
     <button id="reportBtn">Riwayat &amp; Akurasi</button>
   </div>
 
@@ -373,10 +374,21 @@ function doPlayerMove(m){
   const tok = gameToken;
   const fenBefore = boardToFen(), mover = turn;
   const uci = moveLabel(m).toLowerCase().replace('=', '');
+  const match = ponderEnabled && sfPonderMatch(uci);
+  stopPonderTicker();
   moveHistory.push(cloneState());
   applyMove(m);
   recordMove(fenBefore, uci, mover, null, 0, 0);
   saveLive();
+  // Langkah cocok dengan prediksi → lanjutkan search dari hash ponder tanpa mengulang
+  if(match){
+    const p = sfPonderHit(sfPlan(), null, null, boardToFen());
+    ponderHit = p ? {token: tok, promise: p} : null;
+    if(!p) sfCancel();
+  }else{
+    ponderHit = null;
+    sfCancel();
+  }
   selected=null; legalForSelected=[];
   render();
   updateStatus();
@@ -408,7 +420,7 @@ function updateStatus(){
 
 /* ===== Stockfish 19 Full (native UCI, satu-satunya mesin CPU) ===== */
 // Kedalaman adaptif tanpa movetime: stop hanya bila >=3 kedalaman konsisten (spread <=4 cp),
-// sehingga posisi tajam memakai penuh plafon keras 60 dtk.
+// dengan plafon keras 30 dtk (waktu pemain dipakai lewat pondering).
 function sfPlan(){
   const st = {castling,ep,halfmove,fullmove};
   const legal = legalMoves(board, turn, st);
@@ -429,9 +441,64 @@ function sfPlan(){
   const softMs = Math.round(9000 + 6500*ph + (checked?2000:0) + Math.min(3000, captures*300));
   return {
     minDepth: Math.max(20, max - 3), maxDepth: max,
-    minThinkMs, softMs, maxThinkMs: 60000
+    minThinkMs, softMs, maxThinkMs: 30000
   };
 }
+
+/* ===== Pondering: memakai waktu pemain tanpa menaikkan plafon 30 dtk ===== */
+let ponderEnabled = true;
+try{ ponderEnabled = localStorage.getItem('caturPonder') !== '0'; }catch(e){}
+let ponderHit = null;        // {token, promise} bila langkah pemain cocok dengan prediksi
+let lastPonderPred = null;   // {baseFen, uci, fen} untuk mengulang ponder setelah resume
+let ponderTicker = null;
+function stopPonderTicker(){
+  if(ponderTicker){ clearInterval(ponderTicker); ponderTicker = null; }
+}
+function clearPonderState(){
+  stopPonderTicker(); ponderHit = null; lastPonderPred = null;
+}
+// Hitung FEN setelah langkah prediksi tanpa mengubah papan/suara/riwayat yang tampil
+function fenAfterUci(uci){
+  const target = String(uci||'').toLowerCase().replace('=', '');
+  const m = legalMoves(board, turn, {castling,ep,halfmove,fullmove})
+    .find(x => moveLabel(x).toLowerCase().replace('=', '') === target);
+  if(!m) return null;
+  const snap = cloneState();
+  try{
+    const res = makeMoveOn(board, m, {castling,ep,halfmove,fullmove});
+    board = res.b; castling = res.state.castling; ep = res.state.ep;
+    halfmove = res.state.halfmove; fullmove = res.state.fullmove;
+    turn = (turn==='w') ? 'b' : 'w';
+    return boardToFen();
+  }catch(e){ return null; }
+  finally{ restoreState(snap); }
+}
+function startPonder(expectedUci, ponderFen, baseFen){
+  if(!ponderEnabled || !expectedUci || !ponderFen || !sfIsReady()) return;
+  if(gameOver || turn !== playerSide) return;
+  lastPonderPred = {baseFen: baseFen || boardToFen(), uci: expectedUci, fen: ponderFen};
+  stopPonderTicker();
+  thinkingEl.textContent = 'Stockfish 19 pondering...';
+  sfPonder(ponderFen, {maxThinkMs: 30000, maxDepth: 34}, expectedUci);
+  ponderTicker = setInterval(()=>{
+    const l = sfPonderLive();
+    if(!l){ stopPonderTicker(); if(turn===playerSide && ponderEnabled) thinkingEl.textContent=''; return; }
+    thinkingEl.textContent = 'Stockfish 19 pondering · d' + l.depth + ' · ' + fmtCount(l.nodes) + 'n' +
+      (l.nps ? ' · ' + fmtCount(Math.round(l.nps/1000)) + 'k n/s' : '') + ' · ' + (l.ms/1000).toFixed(1) + 'dtk';
+  }, 500);
+}
+const ponderBtn = document.getElementById('ponderBtn');
+function updatePonderBtn(){ ponderBtn.textContent = ponderEnabled ? 'Pondering: Aktif' : 'Pondering: Mati'; }
+updatePonderBtn();
+ponderBtn.addEventListener('click', ()=>{
+  ponderEnabled = !ponderEnabled;
+  try{ localStorage.setItem('caturPonder', ponderEnabled ? '1' : '0'); }catch(e){}
+  updatePonderBtn();
+  if(!ponderEnabled){ sfCancel(); clearPonderState(); thinkingEl.textContent=''; }
+  else if(lastPonderPred && lastPonderPred.baseFen === boardToFen()){
+    startPonder(lastPonderPred.uci, lastPonderPred.fen, lastPonderPred.baseFen);
+  }
+});
 
 /* ===== Riwayat partai + laporan akurasi ===== */
 const GAME_KEY = 'caturGames';
@@ -500,17 +567,19 @@ function restoreLive(){
     const sideSel = document.getElementById('side');
     if(sideSel && s.sideSel) sideSel.value = s.sideSel;
     selected = null; legalForSelected = []; pendingPromo = null;
+    clearPonderState();
     clearThinking(); thinkingEl.textContent = '';
     render(); updateStatus();
     if(!gameOver && turn === cpuSide){ const tok = gameToken; setTimeout(()=>cpuMove(tok), 300); }
     return true;
   }catch(e){ return false; }
 }
-// Hentikan MSG search saat app ke background: Android (phantom process killer)
-// membunuh child Process CPU-tinggi beserta app induknya bila tetap berjalan.
+// Hentikan pencarian/ponder saat app ke background: Android (phantom process killer)
+// membunuh child process CPU-tinggi beserta app induknya bila tetap berjalan.
 window.onAppPause = function(){
   saveLive();
   sfCancel();
+  stopPonderTicker();
   clearThinking();
   thinkingEl.textContent = '';
 };
@@ -518,6 +587,8 @@ window.onAppResume = function(){
   if(!gameOver && turn === cpuSide && !sfLive()){
     const tok = gameToken;
     setTimeout(()=>cpuMove(tok), 300);
+  }else if(!gameOver && turn === playerSide && lastPonderPred && lastPonderPred.baseFen === boardToFen()){
+    startPonder(lastPonderPred.uci, lastPonderPred.fen, lastPonderPred.baseFen);
   }
 };
 if(document.addEventListener) document.addEventListener('visibilitychange', ()=>{
@@ -526,15 +597,18 @@ if(document.addEventListener) document.addEventListener('visibilitychange', ()=>
 
 // Game baru mengarsipkan partai sebelumnya agar "Riwayat & Akurasi" selalu menunjukkan partai terakhir
 const _origResetGame = resetGame;
-window.resetGame = function(){ finishGameRecord(); const r = _origResetGame(); saveLive(); return r; };
+window.resetGame = function(){ finishGameRecord(); clearPonderState(); const r = _origResetGame(); saveLive(); return r; };
 
 async function cpuMove(token){
   if(gameOver || turn!==cpuSide) return;
   if(token !== undefined && token !== gameToken) return;
   const myToken = gameToken;
-  sfCancel();
+  stopPonderTicker();
+  const hit = ponderHit && ponderHit.token === myToken ? ponderHit : null;
+  ponderHit = null;
+  if(!hit) sfCancel();
   clearThinking();
-  thinkingEl.textContent = 'Memuat Stockfish 19...';
+  thinkingEl.textContent = hit ? 'Stockfish 19 lanjut dari ponder...' : 'Memuat Stockfish 19...';
 
   const ready = await sfWaitReady(15000);
   if(myToken !== gameToken) return;
@@ -572,6 +646,11 @@ async function cpuMove(token){
   }, 250);
   let res = null;
   try{
+    if(hit){
+      sfSetCallbacks(onInfo, null);
+      res = await hit.promise;
+      if(res && res.fen && res.fen !== fen) res = null;
+    }
     for(let attempt=0; attempt<3 && !res; attempt++){
       if(myToken !== gameToken || boardToFen() !== fen) return;
       if(attempt>0){
@@ -607,10 +686,17 @@ async function cpuMove(token){
   saveLive();
   render();
   updateStatus();
+  // Prediksi balasan pemain dari PV utama → ponder pada posisi setelah langkah itu
+  const afterFen = boardToFen();
+  const pred = top && top.pv ? top.pv.trim().split(/\s+/)[1] : null;
+  const pfen = pred ? fenAfterUci(pred) : null;
+  if(!gameOver && turn === playerSide && pfen) startPonder(pred, pfen, afterFen);
+  else { clearPonderState(); thinkingEl.textContent = ''; }
 }
 
 document.getElementById('newGame').addEventListener('click', ()=>{
   sfCancel();
+  clearPonderState();
   clearThinking();
   resetGame();
 });
@@ -620,6 +706,7 @@ document.getElementById('undoBtn').addEventListener('click', ()=>{
   if(moveHistory.length===0) return;
   gameToken++;
   sfCancel();
+  clearPonderState();
   // undo until it's player's turn again (undo CPU + player move) when possible
   restoreState(moveHistory.pop());
   if(turn===cpuSide && moveHistory.length>0){
@@ -639,6 +726,7 @@ document.getElementById('flipBtn').addEventListener('click', ()=>{
 
 document.getElementById('side').addEventListener('change', ()=>{
   sfCancel();
+  clearPonderState();
   clearThinking();
   resetGame();
 });

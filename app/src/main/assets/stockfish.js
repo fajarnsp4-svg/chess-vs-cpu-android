@@ -1,11 +1,11 @@
 /* ===== Stockfish 19 full (native arm64 UCI bridge) =====
  * Engine process dijalankan MainActivity dari nativeLibraryDir/libstockfish.so.
  * Baris UCI masuk lewat window.stockfishLine(line); perintah keluar lewat stockfishBridge.uci().
- * Pencarian dinamis: go depth <kedalaman adaptif>, berhenti lebih awal bila evaluasi stabil
- * (atau setelah target efisiensi tercapai tanpa perbaikan evaluasi), dengan plafon aman
- * 60 detik untuk posisi yang benar-benar kompleks.
+ * Pencarian dinamis: go depth <kedalaman adaptif>, berhenti lebih awal bila evaluasi stabil,
+ * dengan plafon keras 30 detik. Saat giliran pemain, 'go ponder' memakai waktu pemain
+ * untuk mencari balasan yang diprediksi (ponderhit bila tepat, stop + cari ulang bila meleset).
  *
- * Serialisasi UCI: selalu hanya ada SATU pencarian aktif.sfCancel() mengirim 'stop' dan
+ * Serialisasi UCI: selalu hanya ada SATU pencarian aktif. sfCancel() mengirim 'stop' dan
  * menandai pencarian itu cancelled; 'bestmove' berikutnya menutupnya dengan null. Pencarian
  * baru baru mengirim 'position'+'go' setelah prev.then(...) itu selesai, sehingga bestmove
  * yang tertunda tak pernah bisa tertelan permanen atau salah dianggap jawaban posisi baru.
@@ -13,7 +13,7 @@
 (function () {
   if (typeof window === 'undefined') return;
 
-  const MAX_THINK_MS = 60000;     // plafon keras: tak ada pencarian yang melebihi 60 detik
+  const MAX_THINK_MS = 30000;     // plafon keras: tak ada pencarian/ponder yang melebihi 30 detik
   const DEFAULT_THREADS = 8;      // Mi 17: 8 core (2 prime + 6 mid)
   const DEFAULT_HASH = 512;       // MB, aman dengan RAM > 4 GB
   const sf = {
@@ -111,6 +111,8 @@
       fen: fen,
       plan: plan,
       analysis: !!plan.analysis,
+      ponder: !!plan.ponder,
+      ponderExpected: plan.ponderExpected || null,
       t0: now(),
       recent: [],        // evaluasi akhir tiap kedalaman: {depth, uci, score}
       stopSent: false,
@@ -125,10 +127,12 @@
     sf.pending = p;
     if (plan.multiPV && plan.multiPV > 1) send('setoption name MultiPV value ' + plan.multiPV);
     send('position fen ' + fen);
-    send('go depth ' + (plan.maxDepth || 28));
+    // 'go ponder' tanpa batas depth: cari sedalam mungkin di waktu pemain, dibatasi
+    // safetyTimer 30 dtk; 'ponderhit' nanti melanjutkan hash yang sudah terisi.
+    send(p.ponder ? 'go ponder' : 'go depth ' + (plan.maxDepth || 28));
   }
 
-  // plan: { minDepth, maxDepth, minThinkMs, softMs } — tanpa movetime; plafon aman 60 dtk
+  // plan: { minDepth, maxDepth, minThinkMs, softMs } — tanpa movetime; plafon keras 30 dtk
   window.sfSearch = function (fen, plan, onInfo, onProgress) {
     const prev = sf.pending;
     if (prev) window.sfCancel();
@@ -153,10 +157,85 @@
     }, null);
   };
 
+  // Pondering: Stockfish mencari di waktu pemain untuk posisi setelah balasan yang diprediksi.
+  // 'go ponder' tidak mengirim bestmove sampai ponderhit / stop, sehingga tetap memakai
+  // satu antrean UCI yang sama dengan pencarian biasa (serialisasi ketat tanpa watchdog).
+  window.sfPonder = function (fen, plan, expectedUci) {
+    if (!sf.ready) return Promise.resolve(null);
+    const prev = sf.pending;
+    if (prev) window.sfCancel();
+    return new Promise(resolve => {
+      const begin = () => beginSearch(fen, Object.assign({}, plan, {
+        ponder: true,
+        ponderExpected: String(expectedUci || '').toLowerCase(),
+        onInfo: null,
+        onProgress: null
+      }), null, null, resolve);
+      if (!prev) { begin(); return; }
+      const prevResolve = prev.resolve;
+      prev.resolve = v => { prevResolve(v); begin(); };
+    });
+  };
+
+  // Apakah langkah pemain cocok dengan prediksi ponder yang sedang berjalan?
+  window.sfPonderMatch = function (uci) {
+    const p = sf.pending;
+    return !!(p && p.ponder && !p.cancelled && !p.stopSent &&
+      p.ponderExpected === String(uci || '').toLowerCase());
+  };
+
+  // Lanjutkan pencarian ponder tanpa mengulang dari nol (kirim ponderhit).
+  // Mengembalikan promise yang sama; resolve saat bestmove tiba, atau null bila tak ada ponder.
+  window.sfPonderHit = function (plan, onInfo, onProgress, fen) {
+    const p = sf.pending;
+    if (!p || !p.ponder || p.cancelled || p.stopSent) return null;
+    clearTimeout(p.safetyTimer);
+    p.ponder = false;
+    p.ponderExpected = null;
+    p.t0 = now();
+    p.plan = plan;
+    p.onInfo = onInfo || null;
+    p.onProgress = onProgress || null;
+    p.recent = [];
+    if (fen) p.fen = fen;
+    const out = new Promise(resolve => {
+      const orig = p.resolve;
+      p.resolve = v => { orig(v); resolve(v); };
+    });
+    p.safetyTimer = setTimeout(() => {
+      if (sf.pending === p && !p.stopSent && !p.cancelled) p.stopSent = send('stop');
+    }, Math.min(MAX_THINK_MS, plan.maxThinkMs || MAX_THINK_MS));
+    send('ponderhit');
+    return out;
+  };
+
+  // Pasang callback progres/penanda panah ke pencarian yang sedang berjalan (dipakai
+  // setelah ponderhit, karena 'ponderhit' dikirim segera saat langkah pemain masuk).
+  window.sfSetCallbacks = function (onInfo, onProgress) {
+    const p = sf.pending;
+    if (!p) return;
+    p.onInfo = onInfo || null;
+    p.onProgress = onProgress || null;
+  };
+
+  // Status pondering untuk UI (tidak mengganggu sfLive yang dipakai saat giliran CPU)
+  window.sfPonderLive = function () {
+    const p = sf.pending;
+    if (!p || !p.ponder || p.cancelled || p.stopSent) return null;
+    const l = sf.latest;
+    return {
+      depth: sf.bestDepth,
+      nodes: l ? l.nodes : 0,
+      nps: l ? l.nps : 0,
+      expected: p.ponderExpected,
+      ms: Math.round(now() - p.t0)
+    };
+  };
+
   // Snapshot progres langsung untuk status UI (tetap bergerak walau baris info jarang)
   window.sfLive = function () {
     const p = sf.pending;
-    if (!p || p.cancelled) return null;
+    if (!p || p.cancelled || p.ponder) return null;
     const l = sf.latest;
     return {
       depth: sf.bestDepth,
@@ -274,7 +353,7 @@
       sf.info[mp] = entry;
       if (mp === 1) sf.latest = entry;
       if (d > sf.bestDepth) sf.bestDepth = d;
-      if (p.analysis) return; // mode analisa akurasi: kumpulkan semua multipv tanpa early-stop
+      if (p.analysis || p.ponder) return; // analisa & ponder: kumpulkan info tanpa early-stop
 
       const prev = sf.history[0];
       if (!prev || prev.uci !== entry.uci) sf.history.unshift(entry);
@@ -292,7 +371,7 @@
       const minD = plan.minDepth || 22;
       const minThinkMs = plan.minThinkMs || 5000;
       const softMs = plan.softMs || 14000;
-      if (!p.stopSent && mp === 1 && d >= minD && d < plan.maxDepth && entry.score !== undefined) {
+      if (!p.stopSent && mp === 1 && d >= minD && entry.score !== undefined) {
         const elapsed = now() - p.t0;
         if (elapsed < minThinkMs) return;
         p.recent.push({ depth: d, uci: entry.uci, score: entry.score });

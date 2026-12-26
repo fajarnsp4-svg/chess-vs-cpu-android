@@ -37,24 +37,46 @@ ctx.localStorage = {
   removeItem: k => { delete store[k]; }
 };
 
-// Mock UCI: balas uciok/readyok, lalu beri bestmove legal pertama untuk posisi yang dikirim
-let lastFen = null;
+// Mock UCI: balas uciok/readyok, lalu beri bestmove legal pertama untuk posisi yang dikirim.
+// 'go ponder' tidak mengirim bestmove sampai ponderhit / stop (sesuai perilaku Stockfish 19).
+let lastFen = null, mockActive = false;
+function mockBest(){
+  return vm.runInContext(`(()=>{
+    const all = legalMoves(board, turn, {castling,ep,halfmove,fullmove});
+    const promo = all.find(m => m.promo === 'q') || all[0];
+    return moveLabel(promo).toLowerCase().replace('=', ''); // format UCI: f7f8q
+  })()`, ctx);
+}
+function mockInfo(maxD, best){
+  for (let d = 1; d <= maxD; d++) {
+    ctx.window.stockfishLine('info depth ' + d + ' score cp 25 nodes ' + (d * 100) + ' nps 100000 time 1 pv ' + best);
+  }
+}
 ctx.stockfishBridge = {
   isAvailable: () => true,
   uci: cmd => {
     if (cmd === 'uci') return ctx.window.stockfishLine('uciok');
     if (cmd === 'isready') return ctx.window.stockfishLine('readyok');
     if (cmd.indexOf('position fen ') === 0) lastFen = cmd.slice('position fen '.length);
+    if (cmd === 'go ponder') {
+      mockActive = true;
+      mockInfo(3, mockBest()); // ponder berjalan tanpa bestmove sampai ponderhit/stop
+      return;
+    }
+    if (cmd === 'ponderhit' || cmd === 'stop') {
+      if (!mockActive) return;
+      mockActive = false;
+      const best = mockBest();
+      mockInfo(30, best);
+      ctx.window.stockfishLine('bestmove ' + best);
+      return;
+    }
     if (cmd.indexOf('go depth ') === 0) {
+      mockActive = true;
       const maxD = parseInt(cmd.split(' ')[2], 10);
-      const best = vm.runInContext(`(()=>{
-        const all = legalMoves(board, turn, {castling,ep,halfmove,fullmove});
-        const promo = all.find(m => m.promo === 'q') || all[0];
-        return moveLabel(promo).toLowerCase().replace('=', ''); // format UCI: f7f8q
-      })()`, ctx);
-      for (let d = 1; d <= maxD; d++) {
-        ctx.window.stockfishLine('info depth ' + d + ' score cp 25 nodes ' + (d * 100) + ' nps 100000 time 1 pv ' + best);
-      }
+      const best = mockBest();
+      mockInfo(maxD, best);
+      mockActive = false;
       ctx.window.stockfishLine('bestmove ' + best);
     }
   }
@@ -208,10 +230,10 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   }
   console.log('sfLive OK:', JSON.stringify(liveSnap));
 
-  // Rencana kedalaman tinggi + plafon keras 60 dtk (tanpa opsi 120 dtk)
+  // Rencana kedalaman tinggi + plafon keras 30 dtk (tanpa opsi 120 dtk)
   ev(`resetGame(); playerSide='w'; cpuSide='b';`);
   const plan = ev('sfPlan()');
-  if (plan.minDepth < 20 || plan.maxDepth < 24 || plan.maxThinkMs !== 60000) {
+  if (plan.minDepth < 20 || plan.maxDepth < 24 || plan.maxThinkMs !== 30000) {
     throw new Error('sfPlan tidak memenuhi target akurasi / plafon: ' + JSON.stringify(plan));
   }
   if (html.includes('maxAccBtn') || ev('typeof maxAccuracyMode') !== 'undefined') {
@@ -250,16 +272,16 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   ctx.stockfishBridge.uci = origUci;
   console.log('sfAnalyze OK: depth', aRes.depth, '| multipv', Object.keys(aRes.info).length, '| MultiPV 1 dipulihkan');
 
-  // Plafon keras 60 dtk juga berlaku untuk sfAnalyze
+  // Plafon keras 30 dtk juga berlaku untuk sfAnalyze
   const timeouts = [];
   const realSetTimeout = ctx.setTimeout;
   ctx.setTimeout = (fn, ms) => { timeouts.push(ms); return realSetTimeout(fn, ms); };
   await ev(`sfAnalyze('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',16,8)`);
   ctx.setTimeout = realSetTimeout;
-  if (!timeouts.includes(60000) || timeouts.some(ms => ms > 60000)) {
-    throw new Error('Plafon waktu melanggar 60 dtk: ' + JSON.stringify(timeouts));
+  if (!timeouts.includes(30000) || timeouts.some(ms => ms > 30000)) {
+    throw new Error('Plafon waktu melanggar 30 dtk: ' + JSON.stringify(timeouts));
   }
-  console.log('Plafon 60 dtk OK');
+  console.log('Plafon 30 dtk OK');
 
   // Posisi partai berjalan tersimpan & dipulihkan setelah app dihentikan/dibuka ulang
   ev(`resetGame(); saveLive(); board[6][4]=null;`);
@@ -267,6 +289,37 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
     throw new Error('restoreLive gagal memulihkan papan');
   }
   console.log('restoreLive OK: papan dipulihkan dari localStorage');
+
+  // Pondering: 'go ponder' menunggu (tanpa bestmove), sfLive null, sfPonderLive aktif,
+  // dan ponderhit melanjutkan kedalaman yang sudah terkumpul tanpa mengulang dari nol
+  ev(`resetGame(); playerSide='w'; cpuSide='b';`);
+  const ponderFen = ev("fenAfterUci('e2e4')");
+  if (ponderFen !== 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1') {
+    throw new Error('fenAfterUci salah: ' + ponderFen);
+  }
+  const ponderProm = ev(`sfPonder('${ponderFen}', {maxThinkMs:30000, maxDepth:34}, 'c7c5')`);
+  if (!ev('sfPonderMatch("c7c5")') || ev('sfPonderMatch("e7e5")')) {
+    throw new Error('sfPonderMatch gagal membedakan prediksi');
+  }
+  if (ev('sfLive()') !== null || !ev('sfPonderLive()')) {
+    throw new Error('sfLive/sfPonderLive salah saat pondering');
+  }
+  let hitResolved = false;
+  ponderProm.then(() => { hitResolved = true; });
+  const hitRes = await ev(`sfPonderHit(sfPlan(), null, null, '${ponderFen}')`);
+  await new Promise(r => setImmediate(r));
+  if (!hitResolved || !hitRes || hitRes.fen !== ponderFen || hitRes.depth < 30) {
+    throw new Error('ponderhit gagal melanjutkan pencarian: ' + JSON.stringify(hitRes));
+  }
+  console.log('sfPonder / ponderhit OK: depth', hitRes.depth, '| fen', hitRes.fen);
+
+  // Integrasi: startPonder → langkah pemain cocok → doPlayerMove langsung memakai ponderhit
+  ev(`resetGame(); playerSide='w'; cpuSide='b';`);
+  ev(`(()=>{ const b0=boardToFen(); startPonder('e2e4', fenAfterUci('e2e4'), b0); })()`);
+  ev(`doPlayerMove(uciToMove('e2e4'))`);
+  const hit2 = await ev('ponderHit.promise');
+  if (!hit2 || hit2.fen !== ponderFen) throw new Error('doPlayerMove tidak memakai hasil ponderhit');
+  console.log('doPlayerMove ponderhit OK');
 
   console.log('SEMUA TEST LULUS');
 })().catch(e => { console.error(e); process.exit(1); });
