@@ -111,6 +111,24 @@ restoreState(before);
 renderMoves();
 if(movesEl.textContent !== '-') throw new Error('undo move list broken');
 
+// castling (O-O / O-O-O) regression
+board = initialBoard();
+board[7][5] = null; board[7][6] = null; board[7][2] = null; board[7][1] = null; board[7][3] = null;
+turn='w'; cpuSide='b';
+castling={wK:true,wQ:true,bK:true,bQ:true}; ep=null; halfmove=0; fullmove=1;
+const stCastle = {castling:{...castling}, ep:null, halfmove, fullmove};
+const castleMoves = legalMoves(board,'w',stCastle);
+const oo = castleMoves.find(m=>m.castle==='K');
+const ooo = castleMoves.find(m=>m.castle==='Q');
+if(!oo || !ooo) throw new Error('castling moves missing');
+moveList = [];
+applyMove(oo);
+if(board[7][6]!=='wK' || board[7][5]!=='wR' || board[7][7]!==null) throw new Error('O-O rook/king placement wrong');
+if(castling.wK || castling.wQ) throw new Error('castling rights not cleared');
+renderMoves();
+console.log('castling SAN:', movesEl.textContent);
+if(movesEl.textContent !== '1. O-O') throw new Error('castling SAN wrong: '+movesEl.textContent);
+
 // adaptive strategic budget
 board = initialBoard(); turn='w'; cpuSide='b';
 const openPlan = adaptiveSearchPlan(10, board, st0, 'w');
