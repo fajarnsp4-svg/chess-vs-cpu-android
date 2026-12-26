@@ -32,7 +32,6 @@
     gap: 8px; font-size: 14px; min-height: 44px;
   }
   #status { font-weight: 600; line-height: 1.3; }
-  #thinking { color: #ffd54f; font-size: 12px; white-space: nowrap; }
   .board-wrap {
     width: 100%; aspect-ratio: 1 / 1; position: relative;
     border-radius: 6px; overflow: hidden; box-shadow: 0 6px 20px rgba(0,0,0,0.5);
@@ -83,6 +82,10 @@
   button { background: #2e7d32; border: none; font-weight: 700; cursor: pointer; }
   button:active { filter: brightness(1.1); }
   button.secondary { background: #555; }
+  .level-max {
+    width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #444;
+    background: #333; color: #7fbf4a; font-size: 14px; font-weight: 700; text-align: center;
+  }
   .moves-panel {
     margin-top: 10px; background: var(--panel); border-radius: 10px; padding: 10px 12px;
   }
@@ -136,19 +139,8 @@
 
   <div class="controls">
     <div>
-      <label for="level">Level CPU</label>
-      <select id="level">
-        <option value="1">Mudah</option>
-        <option value="2" selected>Sedang</option>
-        <option value="3">Sulit</option>
-        <option value="4">Sangat Sulit</option>
-        <option value="5">Level 5</option>
-        <option value="6">Level 6</option>
-        <option value="7">Level 7</option>
-        <option value="8">Level 8</option>
-        <option value="9">Level 9</option>
-        <option value="10" selected>Level 10 (Max)</option>
-      </select>
+      <label>Level CPU</label>
+      <div class="level-max">Max</div>
     </div>
     <div>
       <label for="side">Main sebagai</label>
@@ -189,6 +181,8 @@ let gameOver = false, playerSide = 'w', cpuSide = 'b';
 let moveHistory = []; // for undo (stores state)
 let moveList = [];
 let pendingPromo = null;
+let gameToken = 0;   // membatalkan CPU thinking lama setelah Undo / Game Baru
+let seenPositions = new Map(); // untuk menghindari pengulangan posisi
 
 function cloneState() {
   return {
@@ -202,6 +196,7 @@ function restoreState(s) {
   board = s.board.map(r=>r.slice()); turn=s.turn; castling={...s.castling};
   ep = s.ep?{...s.ep}:null; halfmove=s.halfmove; fullmove=s.fullmove;
   lastMove = s.lastMove?{...s.lastMove}:null; gameOver=s.gameOver; moveList=s.moveList.slice();
+  rebuildSeenPositions();
 }
 
 function initialBoard() {
@@ -223,12 +218,16 @@ function resetGame() {
   ep = null; halfmove=0; fullmove=1;
   selected=null; legalForSelected=[]; lastMove=null; gameOver=false;
   moveHistory=[]; moveList=[]; pendingPromo=null;
+  gameToken++;
+  seenPositions = new Map();
+  seenPositions.set(boardHash(board, {castling,ep,halfmove,fullmove}, turn), 1);
   clearThinking();
   document.getElementById('promoModal').classList.remove('show');
   playerSide = document.getElementById('side').value;
   cpuSide = playerSide === 'w' ? 'b' : 'w';
   render(); updateStatus();
-  if (turn === cpuSide) setTimeout(cpuMove, 250);
+  const tok = gameToken;
+  if (turn === cpuSide) setTimeout(()=>cpuMove(tok), 250);
 }
 
 function inBounds(r,c){ return r>=0 && r<8 && c>=0 && c<8; }
@@ -372,9 +371,15 @@ function makeMoveOn(b, m, state){
   if(m.to.r===0 && m.to.c===0) ns.castling.bQ=false;
   if(m.to.r===0 && m.to.c===7) ns.castling.bK=false;
 
-  // en passant square
+  // en passant square (only when an enemy pawn can actually capture en passant)
   if(isPawn && Math.abs(m.to.r - m.from.r) === 2){
-    ns.ep = {r:(m.from.r + m.to.r)/2, c:m.from.c};
+    for(const dc of [-1,1]){
+      const ec = m.from.c + dc;
+      if(inBounds(m.to.r,ec) && nb[m.to.r][ec] === enemy+'P'){
+        ns.ep = {r:(m.from.r + m.to.r)/2, c:m.from.c};
+        break;
+      }
+    }
   }
 
   if(color==='b') ns.fullmove = state.fullmove + 1;
@@ -403,7 +408,7 @@ function moveToSAN(m, b, state, legal){
   if(t!=='p') s += t.toUpperCase();
   // disambiguation minimal
   if(t!=='p'){
-    const others = legal.filter(x=>x!==m && typeOf(b[x.from.r][x.from.c])===t && x.to.r===m.to.r && x.to.c===m.to.c);
+    const others = legal.filter(x=>!(x.from.r===m.from.r && x.from.c===m.from.c) && typeOf(b[x.from.r][x.from.c])===t && x.to.r===m.to.r && x.to.c===m.to.c);
     if(others.length>0){
       const sameFile = others.some(x=>x.from.c===m.from.c);
       const sameRank = others.some(x=>x.from.r===m.from.r);
@@ -434,8 +439,38 @@ function applyMove(m){
   lastMove = {from:{...m.from}, to:{...m.to}};
   moveList.push(san);
   turn = (turn==='w')?'b':'w';
+  const key = boardHash(board, {castling,ep,halfmove,fullmove}, turn);
+  seenPositions.set(key, (seenPositions.get(key) || 0) + 1);
 }
 
+function rebuildSeenPositions(){
+  seenPositions = new Map();
+  for(const s of moveHistory){
+    const k = boardHash(s.board, {castling:s.castling, ep:s.ep, halfmove:s.halfmove, fullmove:s.fullmove}, s.turn);
+    seenPositions.set(k, (seenPositions.get(k) || 0) + 1);
+  }
+  const k = boardHash(board, {castling,ep,halfmove,fullmove}, turn);
+  seenPositions.set(k, (seenPositions.get(k) || 0) + 1);
+}
+
+function insufficientMaterial(b){
+  let minors = 0, knights = 0, bishopColors = [];
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++){
+    const p=b[r][c]; if(!p) continue;
+    const t=p[1].toLowerCase();
+    if(t==='p' || t==='r' || t==='q') return false;
+    if(t==='n'){ minors++; knights++; }
+    else if(t==='b'){ minors++; bishopColors.push((r+c)&1); }
+  }
+  if(minors <= 1) return true;
+  if(minors === 2){
+    if(knights === 2) return true; // K+NN vs K / K+N vs K+N
+    if(bishopColors.length===2 && bishopColors[0]===bishopColors[1]) return true;
+    if(knights === 1 && bishopColors.length === 1) return true; // K+B vs K+N
+  }
+  if(knights === 0 && bishopColors.length === 2 && bishopColors[0]===bishopColors[1]) return true; // K+BB vs K same color
+  return false;
+}
 function resultText(){
   const st = {castling,ep,halfmove,fullmove};
   const moves = legalMoves(board, turn, st);
@@ -448,17 +483,8 @@ function resultText(){
   }
   // basic draw claims
   if(halfmove >= 100) return 'Remis (aturan 50 langkah).';
-  // insufficient material
-  const pieces=[];
-  for(let r=0;r<8;r++) for(let c=0;c<8;c++) if(board[r][c]) pieces.push(board[r][c]);
-  const names = pieces.map(p=>p[1]).sort().join('');
-  if(names==='KK' || names==='BKK' || names==='KKN') return 'Remis (material tidak cukup).';
-  // KB vs KB same color - rough
-  if(names==='BBKK'){
-    const bishops=[];
-    for(let r=0;r<8;r++) for(let c=0;c<8;c++) if(board[r][c] && board[r][c][1]==='B') bishops.push((r+c)%2);
-    if(bishops.length===2 && bishops[0]===bishops[1]) return 'Remis (material tidak cukup).';
-  }
+  if(insufficientMaterial(board)) return 'Remis (material tidak cukup).';
+  if((seenPositions.get(boardHash(board, st, turn)) || 0) >= 3) return 'Remis (pengulangan 3x).';
   return null;
 }
 /* ===== Strategic Evaluation + AI ===== */
@@ -476,17 +502,23 @@ const EG_PST = {
 };
 function evaluate(b){
   // File counts packed 4 bits per file (no per-node allocations)
-  let phase = 0, wBish = 0, bBish = 0, wPF = 0, bPF = 0;
+  let phase = 0, wBish = 0, bBish = 0, wPF = 0, bPF = 0, pawns = 0, knights = 0, bColorMask = 0;
   for(let r=0;r<8;r++) for(let c=0;c<8;c++){
     const p=b[r][c]; if(!p) continue;
     const color=p[0], t=p[1].toLowerCase();
     phase += PIECE_PHASE[t];
     if(t==='p'){
+      pawns++;
       if(color==='w') wPF += 1 << (c*4); else bPF += 1 << (c*4);
     } else if(t==='b'){
+      bColorMask |= 1 << ((r+c)&1);
       if(color==='w') wBish++; else bBish++;
-    }
+    } else if(t==='n') knights++;
   }
+  const minors = wBish + bBish + knights;
+  const sameColorBish = bColorMask===1 || bColorMask===2;
+  if(pawns===0 && phase===minors && (minors<=1 ||
+     (minors===2 && (knights===2 || (sameColorBish && knights===0) || (knights===1 && wBish+bBish===1))))) return 0;
   const mg = Math.min(1, phase/24), eg = 1 - mg;
   let score = 0;
   for(let r=0;r<8;r++) for(let c=0;c<8;c++){
@@ -545,150 +577,6 @@ function evaluate(b){
   return Math.round(score);
 }
 
-function moveScoreForOrder(m, b){
-  let s=0;
-  const p=b[m.from.r][m.from.c];
-  const target=b[m.to.r][m.to.c];
-  if(m.capture){
-    const victim = m.ep ? 'p' : (target?typeOf(target):'p');
-    const attacker = typeOf(p);
-    s += 10*(VAL[victim]||100) - (VAL[attacker]||0);
-  }
-  if(m.promo) s += (VAL[m.promo]||0);
-  if(m.castle) s += 50;
-  // center preference
-  const cr = Math.abs(3.5 - m.to.r), cc=Math.abs(3.5 - m.to.c);
-  s += (4-cr-cc);
-  return s;
-}
-
-function orderMoves(moves, b){
-  return moves.map(m=>({m,s:moveScoreForOrder(m,b)})).sort((a,b)=>b.s-a.s).map(x=>x.m);
-}
-
-function quiescence(b, state, alpha, beta, color, depth){
-  const stand = evaluate(b);
-  if(color==='w'){
-    if(stand >= beta) return beta;
-    if(stand > alpha) alpha = stand;
-  } else {
-    if(stand <= alpha) return alpha;
-    if(stand < beta) beta = stand;
-  }
-  if(depth===0) return stand;
-  let moves = legalMoves(b,color,state).filter(m=>m.capture || m.promo);
-  moves = orderMoves(moves,b);
-  if(moves.length===0) return stand;
-  if(color==='w'){
-    let value = stand;
-    for(const m of moves){
-      const res = makeMoveOn(b,m,state);
-      value = Math.max(value, quiescence(res.b,res.state,alpha,beta,'b',depth-1));
-      alpha = Math.max(alpha,value);
-      if(alpha>=beta) break;
-    }
-    return value;
-  } else {
-    let value = stand;
-    for(const m of moves){
-      const res = makeMoveOn(b,m,state);
-      value = Math.min(value, quiescence(res.b,res.state,alpha,beta,'w',depth-1));
-      beta = Math.min(beta,value);
-      if(alpha>=beta) break;
-    }
-    return value;
-  }
-}
-
-function minimax(b, state, depth, alpha, beta, color, ply, maxPly){
-  const moves = legalMoves(b,color,state);
-  if(moves.length===0){
-    if(inCheck(b,color)) return (color==='w' ? -100000 + ply : 100000 - ply);
-    return 0; // stalemate
-  }
-  if(state.halfmove >= 100) return 0;
-  if(depth===0){
-    return quiescence(b,state,alpha,beta,color, maxPly>=4 ? 6 : 4);
-  }
-  const ordered = orderMoves(moves,b);
-  if(color==='w'){
-    let best = -Infinity;
-    for(const m of ordered){
-      const res = makeMoveOn(b,m,state);
-      const val = minimax(res.b,res.state,depth-1,alpha,beta,'b',ply+1,maxPly);
-      if(val>best) best=val;
-      if(val>alpha) alpha=val;
-      if(beta<=alpha) break;
-    }
-    return best;
-  } else {
-    let best = Infinity;
-    for(const m of ordered){
-      const res = makeMoveOn(b,m,state);
-      const val = minimax(res.b,res.state,depth-1,alpha,beta,'w',ply+1,maxPly);
-      if(val<best) best=val;
-      if(val<beta) beta=val;
-      if(beta<=alpha) break;
-    }
-    return best;
-  }
-}
-
-function pickCpuMove(level){
-  const state = {castling:{...castling}, ep: ep?{...ep}:null, halfmove, fullmove};
-  let moves = legalMoves(board, cpuSide, state);
-  if(moves.length===0) return null;
-
-  // difficulty settings
-  const cfg = {
-    1: {depth:1, randomness:0.35, noise:80},
-    2: {depth:2, randomness:0.12, noise:35},
-    3: {depth:3, randomness:0.04, noise:15},
-    4: {depth:4, randomness:0.0,  noise:0},
-    5: {depth:4, randomness:0.0,  noise:0},
-    6: {depth:4, randomness:0.0,  noise:0},
-    7: {depth:5, randomness:0.0,  noise:0}
-  }[level] || {depth:2, randomness:0.1, noise:30};
-
-  // occasional random move for low levels
-  if(Math.random() < cfg.randomness){
-    // but avoid obviously terrible random hanging of queen when easy? keep simple
-    return moves[Math.floor(Math.random()*moves.length)];
-  }
-
-  // small book/opening randomness for variety at lower levels
-  const ordered = orderMoves(moves, board);
-  let bestMove = ordered[0];
-  let bestVal = cpuSide==='w' ? -Infinity : Infinity;
-  let scored = [];
-
-  for(const m of ordered){
-    const res = makeMoveOn(board,m,state);
-    let val = minimax(res.b,res.state,cfg.depth-1,-Infinity,Infinity, cpuSide==='w'?'b':'w', 1, cfg.depth);
-    // add tiny noise for non-max levels
-    if(cfg.noise>0) val += (Math.random()*2-1)*cfg.noise;
-    scored.push({m,val});
-    if(cpuSide==='w'){
-      if(val>bestVal){ bestVal=val; bestMove=m; }
-    } else {
-      if(val<bestVal){ bestVal=val; bestMove=m; }
-    }
-  }
-
-  // For low levels, sometimes pick among top moves
-  if(level <= 2){
-    scored.sort((a,b)=> cpuSide==='w' ? b.val-a.val : a.val-b.val);
-    const top = scored.slice(0, Math.min(3, scored.length));
-    const pick = top[Math.floor(Math.random()*top.length)];
-    return pick.m;
-  }
-  // level 3: slight chance pick 2nd best
-  if(level === 3 && scored.length>1){
-    scored.sort((a,b)=> cpuSide==='w' ? b.val-a.val : a.val-b.val);
-    if(Math.random() < 0.12) return scored[1].m;
-  }
-  return bestMove;
-}
 /* ===== UI ===== */
 const boardEl = document.getElementById('board');
 const statusEl = document.getElementById('status');
@@ -855,13 +743,15 @@ function showPromotion(moves){
 }
 
 function doPlayerMove(m){
+  gameToken++;
+  const tok = gameToken;
   moveHistory.push(cloneState());
   applyMove(m);
   selected=null; legalForSelected=[];
   render();
   updateStatus();
   if(!gameOver && turn===cpuSide){
-    setTimeout(cpuMove, 180);
+    setTimeout(()=>cpuMove(tok), 180);
   }
 }
 
@@ -895,26 +785,31 @@ let Z1=[],Z2=[];
   for(let i=0;i<768;i++){ Z1.push(rnd()); Z2.push(rnd()); }
 })();
 function pIdx(p){ return (p[0]==='w'?0:6) + 'PNBRQK'.indexOf(p[1]); }
-function boardHash(b){
+function boardHash(b, state, color){
   let h1=0,h2=0;
   for(let r=0;r<8;r++) for(let c=0;c<8;c++){
     const p=b[r][c]; if(!p) continue;
     const k=pIdx(p)*64 + r*8 + c;
     h1 ^= Z1[k]; h2 ^= Z2[k];
   }
-  return h1 + ':' + h2;
+  // side to move, castling rights & en passant square must be part of the key
+  const cst = state ? (state.castling ? ((state.castling.wK?'K':'')+(state.castling.wQ?'Q':'')+(state.castling.bK?'k':'')+(state.castling.bQ?'q':'')) : '') : '';
+  const epSq = state && state.ep ? (state.ep.r+','+state.ep.c) : '-';
+  return h1 + ':' + h2 + ':' + (color||'w') + ':' + cst + ':' + epSq;
 }
 const TT = new Map();
 const TT_EXACT=0, TT_LOWER=1, TT_UPPER=2;
 const killers = [];
 const historyTbl = [new Int32Array(512), new Int32Array(512)];
 
-function hasNonPawn(b,color){
+function hasEnoughForNull(b){
+  // Null-move pruning is unsafe in pawn/minor-piece endgames (zugzwang)
+  let cnt = 0;
   for(let r=0;r<8;r++) for(let c=0;c<8;c++){
     const p=b[r][c];
-    if(p && p[0]===color && p[1]!=='P' && p[1]!=='p' && p[1]!=='K' && p[1]!=='k') return true;
+    if(p && p[1]!=='P' && p[1]!=='p' && p[1]!=='K' && p[1]!=='k') cnt++;
   }
-  return false;
+  return cnt >= 4;
 }
 function moveOrderScore(m,b,ttMove,ply,color){
   if(sameMove(m,ttMove)) return 1000000;
@@ -999,7 +894,7 @@ function minimaxTimed(b, state, depth, alpha, beta, color, ply, maxPly, allowNul
   }
 
   if(state.halfmove >= 100) return 0;
-  const key = boardHash(b);
+  const key = boardHash(b, state, color);
   const tt = TT.get(key);
   let ttMove = null;
   if(tt){
@@ -1012,7 +907,7 @@ function minimaxTimed(b, state, depth, alpha, beta, color, ply, maxPly, allowNul
   }
 
   // Null-move pruning
-  if(allowNull && !checked && depth>=3 && beta < 90000 && hasNonPawn(b,color)){
+  if(allowNull && !checked && depth>=3 && beta < 90000 && hasEnoughForNull(b)){
     const nullState = {castling:{...state.castling}, ep:null, halfmove:state.halfmove+1, fullmove:state.fullmove};
     const R = depth >= 6 ? 3 : 2;
     const nv = minimaxTimed(b,nullState,depth-1-R,beta-1,beta,color==='w'?'b':'w',ply+1,maxPly,false);
@@ -1088,9 +983,10 @@ function minimaxTimed(b, state, depth, alpha, beta, color, ply, maxPly, allowNul
   return best;
 }
 
-async function pickCpuMoveIterative(maxDepth, timeMs, onProgress){
+async function pickCpuMoveIterative(maxDepth, timeMs, onProgress, token){
+  const rootBoard = board;
   const state0 = {castling:{...castling}, ep: ep?{...ep}:null, halfmove, fullmove};
-  let moves = legalMoves(board, cpuSide, state0);
+  let moves = legalMoves(rootBoard, cpuSide, state0);
   if(moves.length===0) return null;
   TT.clear();
   killers.length = 0;
@@ -1098,21 +994,22 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress){
   const start = performance.now();
   searchDeadline = start + timeMs;
   searchNodes = 0;
-  let best = orderMovesFast(moves, board, null, 0, cpuSide)[0].m;
+  let best = orderMovesFast(moves, rootBoard, null, 0, cpuSide)[0].m;
   let completedDepth = 0;
   let lastYield = start;
   let prevBest = null, prevVal = null, stable = 0;
 
   for(let depth=1; depth<=maxDepth; depth++){
+    if(token !== undefined && token !== gameToken) return null;
     let alpha = -Infinity, beta = Infinity;
     let bestVal = cpuSide==='w' ? -Infinity : Infinity;
     let bestM = null;
-    const ordered = orderMovesFast(moves, board, best, 0, cpuSide);
+    const ordered = orderMovesFast(moves, rootBoard, best, 0, cpuSide);
     let completed = true;
     const rootScores = [];
     for(let i=0; i<ordered.length; i++){
       const m = ordered[i].m;
-      const res = makeMoveOn(board,m,state0);
+      const res = makeMoveOn(rootBoard,m,state0);
       const nextColor = cpuSide==='w'?'b':'w';
       let val;
       if(bestM === null){
@@ -1129,13 +1026,16 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress){
         }
       }
       if(val===null){ completed = false; break; }
-      rootScores.push({m, val});
+      // Avoid repeating a position 3x unless it is clearly winning
+      const rep = seenPositions.get(boardHash(res.b, res.state, nextColor)) || 0;
+      const adjVal = rep >= 2 ? (cpuSide==='w' ? val - 80 : val + 80) : val;
+      rootScores.push({m, val: adjVal});
       if(cpuSide==='w'){
-        if(val>bestVal){ bestVal=val; bestM=m; }
-        if(val>alpha) alpha=val;
+        if(adjVal>bestVal){ bestVal=adjVal; bestM=m; }
+        if(adjVal>alpha) alpha=adjVal;
       } else {
-        if(val<bestVal){ bestVal=val; bestM=m; }
-        if(val<beta) beta=val;
+        if(adjVal<bestVal){ bestVal=adjVal; bestM=m; }
+        if(adjVal<beta) beta=adjVal;
       }
       // Yield so the UI can repaint the on-board candidate arrows
       if(onProgress && (performance.now()-lastYield > 120 || i===ordered.length-1)){
@@ -1143,6 +1043,7 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress){
         if(!cands.some(c=>sameMove(c.m, bestM||m))) cands.unshift({m:bestM||m, val:bestVal});
         onProgress({cands:cands.slice(0,3)});
         await new Promise(r=>setTimeout(r,0));
+        if(token !== undefined && token !== gameToken) return null;
         lastYield = performance.now();
       }
     }
@@ -1156,6 +1057,7 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress){
       const cands = rootScores.slice().sort((a,b)=> cpuSide==='w' ? b.val-a.val : a.val-b.val).slice(0,3);
       onProgress({cands});
       await new Promise(r=>setTimeout(r,0));
+      if(token !== undefined && token !== gameToken) return null;
       lastYield = performance.now();
     }
     if(isFinite(bestVal) && Math.abs(bestVal) > 90000) break; // mate found
@@ -1167,9 +1069,9 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress){
   return best;
 }
 
-// Adaptive strategic budget: depends on phase, tension, mobility & forcedness
-function adaptiveSearchPlan(level, b, state, color){
-  const st = {castling:{...state.castling}, ep:state.ep?{...state.ep}:null, halfmove, fullmove};
+// Adaptive strategic budget (Max level): depends on phase, tension, mobility & forcedness
+function adaptiveSearchPlan(b, state, color){
+  const st = {castling:{...state.castling}, ep:state.ep?{...state.ep}:null, halfmove:state.halfmove, fullmove:state.fullmove};
   const moves = legalMoves(b, color, st);
   if(moves.length===0) return {maxDepth:1, timeMs:100, complexity:0};
   const checked = inCheck(b, color);
@@ -1198,33 +1100,30 @@ function adaptiveSearchPlan(level, b, state, color){
   let complexity = 0.26 + Math.min(0.30, moves.length/100) + Math.min(0.22, captures/12);
   if(checked) complexity += 0.14;
   if(moves.length <= 3) complexity *= 0.45;              // forced move
-  if(fullmove <= 6) complexity *= 0.55;                  // opening
+  if(state.fullmove <= 6) complexity *= 0.55;            // opening
   if(ph < 0.35) complexity += (passed > 0 ? 0.18 : -0.12); // pawn race vs dead endgame
   if(nonPawn <= 4) complexity *= 0.72;
   if(state.halfmove >= 80) complexity *= 0.5;
   complexity = Math.max(0.12, Math.min(1, complexity));
-  const maxMs = {4:2500, 5:4000, 6:6500, 7:10000, 8:15000, 9:22000, 10:30000}[level] || 2500;
-  const minMs = Math.min(600, maxMs*0.08);
-  return {maxDepth: Math.min(14, 4+level), timeMs: Math.round(minMs + (maxMs-minMs)*complexity), complexity};
+  const maxMs = 30000;
+  const minMs = 600;
+  return {maxDepth: 14, timeMs: Math.round(minMs + (maxMs-minMs)*complexity), complexity};
 }
 
-async function cpuMove(){
+async function cpuMove(token){
   if(gameOver || turn!==cpuSide) return;
-  const level = parseInt(document.getElementById('level').value,10);
+  if(token !== undefined && token !== gameToken) return;
+  const myToken = gameToken;
   clearThinking();
   await new Promise(r=>setTimeout(r,20));
+  if(myToken !== gameToken) return;
 
-  let move = null;
-  if(level >= 4){
-    const plan = adaptiveSearchPlan(level, board, {castling,ep,halfmove,fullmove}, cpuSide);
-    move = await pickCpuMoveIterative(plan.maxDepth, plan.timeMs, info=>{
-      setThinkingArrows(info.cands);
-    });
-  } else {
-    move = pickCpuMove(level);
-    setThinkingArrows(move ? [{m:move, val:0}] : []);
-    await new Promise(r=>setTimeout(r,320));
-  }
+  const plan = adaptiveSearchPlan(board, {castling,ep,halfmove,fullmove}, cpuSide);
+  const move = await pickCpuMoveIterative(plan.maxDepth, plan.timeMs, info=>{
+    if(myToken !== gameToken) return;
+    setThinkingArrows(info.cands);
+  }, myToken);
+  if(myToken !== gameToken) return;
   if(!move){
     clearThinking(); updateStatus(); return;
   }
@@ -1245,6 +1144,7 @@ document.getElementById('newGame').addEventListener('click', ()=>{
 document.getElementById('undoBtn').addEventListener('click', ()=>{
   if(pendingPromo){ pendingPromo=null; document.getElementById('promoModal').classList.remove('show'); }
   if(moveHistory.length===0) return;
+  gameToken++;
   // undo until it's player's turn again (undo CPU + player move) when possible
   restoreState(moveHistory.pop());
   if(turn===cpuSide && moveHistory.length>0){
@@ -1260,7 +1160,6 @@ document.getElementById('side').addEventListener('change', ()=>{
   clearThinking();
   resetGame();
 });
-// level change affects the next CPU move only
 
 // init
 resetGame();

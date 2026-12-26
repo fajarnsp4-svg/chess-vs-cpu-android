@@ -6,7 +6,7 @@ const js = html.split('<script>')[1].split('</script>')[0];
 
 function makeEl(id) {
   return {
-    id, innerHTML: '', textContent: '', value: id === 'side' ? 'w' : '10',
+    id, innerHTML: '', textContent: '', value: id === 'side' ? 'w' : '',
     selectedIndex: 0, options: [], dataset: {},
     style: { setProperty() {} },
     classList: { add() {}, remove() {} },
@@ -59,14 +59,14 @@ const kp1 = perft(kiwi,'w',stK,1), kp2 = perft(kiwi,'w',stK,2);
 console.log('kiwipete perft:', kp1, kp2);
 if(kp1!==48 || kp2!==2039) throw new Error('kiwipete perft mismatch');
 
-// search smoke test: level up to 10, short budget
-for(const lvl of [5, 7, 10]){
+// search smoke test (Max level only, short budget)
+{
   const t0 = performance.now();
-  const m = await pickCpuMoveIterative(lvl, 600);
+  const m = await pickCpuMoveIterative(14, 600);
   const ms = legalMoves(board, cpuSide, {castling:{...castling}, ep:ep?{...ep}:null, halfmove, fullmove});
-  if(!m) throw new Error('no move at level '+lvl);
-  if(!ms.some(x=>sameMove(x,m))) throw new Error('illegal move at level '+lvl);
-  console.log('level',lvl,'->',squareName(m.from.r,m.from.c)+squareName(m.to.r,m.to.c),lastSearchInfo,'in',Math.round(performance.now()-t0),'ms');
+  if(!m) throw new Error('no move at max level');
+  if(!ms.some(x=>sameMove(x,m))) throw new Error('illegal move at max level');
+  console.log('max level ->',squareName(m.from.r,m.from.c)+squareName(m.to.r,m.to.c),lastSearchInfo,'in',Math.round(performance.now()-t0),'ms');
 }
 const reachedDepth = parseInt(String(lastSearchInfo).slice(1), 10);
 if(!(reachedDepth >= 4)) throw new Error('depth too low for optimized engine: '+lastSearchInfo+' (parsed '+reachedDepth+')');
@@ -129,12 +129,49 @@ renderMoves();
 console.log('castling SAN:', movesEl.textContent);
 if(movesEl.textContent !== '1. O-O') throw new Error('castling SAN wrong: '+movesEl.textContent);
 
-// adaptive strategic budget
+// adaptive strategic budget (Max level)
 board = initialBoard(); turn='w'; cpuSide='b';
-const openPlan = adaptiveSearchPlan(10, board, st0, 'w');
-const midPlan = adaptiveSearchPlan(10, kiwi, stK, 'w');
-console.log('adaptive L10 opening:', openPlan.timeMs+'ms ('+openPlan.complexity.toFixed(2)+')', 'middlegame:', midPlan.timeMs+'ms ('+midPlan.complexity.toFixed(2)+')');
+const openPlan = adaptiveSearchPlan(board, st0, 'w');
+const midPlan = adaptiveSearchPlan(kiwi, stK, 'w');
+console.log('adaptive Max opening:', openPlan.timeMs+'ms ('+openPlan.complexity.toFixed(2)+')', 'middlegame:', midPlan.timeMs+'ms ('+midPlan.complexity.toFixed(2)+')');
 if(!(openPlan.timeMs > 0 && midPlan.timeMs > openPlan.timeMs && midPlan.timeMs <= 30000)) throw new Error('adaptive budget mismatch');
+
+// FIDE en passant square is only set when an adjacent enemy pawn can capture
+board = initialBoard(); turn='w'; cpuSide='b';
+castling={wK:true,wQ:true,bK:true,bQ:true}; ep=null; halfmove=0; fullmove=1;
+const e2e4 = legalMoves(board,'w',{castling,ep,halfmove,fullmove}).find(m=>m.from.r===6&&m.from.c===4&&m.to.r===4&&m.to.c===4);
+const noEp = makeMoveOn(board,e2e4,{castling,ep,halfmove,fullmove});
+if(noEp.state.ep !== null) throw new Error('ep square set without capturer');
+board[4][3] = 'bP'; // black pawn on d4 can capture e3 en passant
+const withEp = makeMoveOn(board,e2e4,{castling,ep,halfmove,fullmove});
+if(!withEp.state.ep || withEp.state.ep.r!==5 || withEp.state.ep.c!==4) throw new Error('ep square missing with capturer');
+
+// threefold repetition draw + undo rebuild of seen positions
+board = initialBoard(); turn='w'; cpuSide='b';
+castling={wK:true,wQ:true,bK:true,bQ:true}; ep=null; halfmove=0; fullmove=1;
+seenPositions = new Map(); moveHistory = []; moveList = [];
+seenPositions.set(boardHash(board,{castling,ep,halfmove,fullmove},turn), 1);
+const repSeq = [
+  [7,6,5,5], [0,6,2,5], [5,5,7,6], [2,5,0,6]
+];
+for(let rep=0; rep<2; rep++) for(const [fr,fc,tr,tc] of repSeq){
+  const m = legalMoves(board,turn,{castling,ep,halfmove,fullmove}).find(m=>m.from.r===fr&&m.from.c===fc&&m.to.r===tr&&m.to.c===tc);
+  if(!m) throw new Error('repetition move missing');
+  moveHistory.push(cloneState()); applyMove(m);
+}
+if(resultText() !== 'Remis (pengulangan 3x).') throw new Error('threefold repetition not detected: '+resultText());
+restoreState(moveHistory.pop());
+if(resultText() === 'Remis (pengulangan 3x).') throw new Error('undo did not rebuild repetition history');
+console.log('repetition + undo: OK');
+
+// stale CPU search cancellation (token changed during async yield)
+board = initialBoard(); turn='b'; cpuSide='b';
+castling={wK:true,wQ:true,bK:true,bQ:true}; ep=null; halfmove=0; fullmove=1;
+const tok = ++gameToken;
+const stale = pickCpuMoveIterative(14, 1000, ()=>{}, tok);
+gameToken++;
+if(await stale !== null) throw new Error('stale CPU search was not cancelled');
+console.log('stale search cancel: OK');
 
 console.log('ENGINE TEST OK');
 `;
