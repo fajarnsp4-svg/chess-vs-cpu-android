@@ -19,7 +19,7 @@ const document = {
   getElementById(id) { return els[id] || (els[id] = makeEl(id)); },
   createElement() { return makeEl('tmp'); }
 };
-const ctx = { document, performance: { now: () => Date.now() }, console, Math, Map, Int32Array };
+const ctx = { document, performance: { now: () => Date.now() }, console, Math, Map, Int32Array, setTimeout };
 vm.createContext(ctx);
 vm.runInContext(js, ctx, { filename: 'index.html' });
 
