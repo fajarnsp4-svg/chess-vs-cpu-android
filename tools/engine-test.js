@@ -10,7 +10,9 @@ function makeEl(id) {
     selectedIndex: 0, options: [], dataset: {},
     style: { setProperty() {} },
     classList: { add() {}, remove() {} },
-    addEventListener() {}, appendChild() {}, removeChild() {},
+    listeners: {},
+    addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); },
+    appendChild() {}, removeChild() {},
     setAttribute() {}, querySelectorAll() { return []; },
     firstChild: null, tagName: '', children: [],
     scrollTop: 0, scrollHeight: 0
@@ -22,7 +24,7 @@ const document = {
   createElement() { return makeEl('tmp'); },
   createElementNS() { return makeEl('svg'); }
 };
-const ctx = { document, performance: { now: () => Date.now() }, console, Math, Map, Int32Array, setTimeout };
+const ctx = { document, html, performance: { now: () => Date.now() }, console, Math, Map, Int32Array, setTimeout };
 vm.createContext(ctx);
 vm.runInContext(js, ctx, { filename: 'index.html' });
 
@@ -62,7 +64,7 @@ if(kp1!==48 || kp2!==2039) throw new Error('kiwipete perft mismatch');
 // search smoke test (Max level only, short budget)
 {
   const t0 = performance.now();
-  const m = await pickCpuMoveIterative(14, 600);
+  const m = await pickCpuMoveIterative(24, 600);
   const ms = legalMoves(board, cpuSide, {castling:{...castling}, ep:ep?{...ep}:null, halfmove, fullmove});
   if(!m) throw new Error('no move at max level');
   if(!ms.some(x=>sameMove(x,m))) throw new Error('illegal move at max level');
@@ -87,7 +89,7 @@ const mateMove = await pickCpuMoveIterative(3, 1000);
 console.log('mate-in-1 ->', squareName(mateMove.from.r,mateMove.from.c)+squareName(mateMove.to.r,mateMove.to.c), lastSearchInfo);
 if(mateMove.from.r!==7 || mateMove.from.c!==4 || mateMove.to.r!==0 || mateMove.to.c!==4) throw new Error('missed mate in 1');
 
-// progress callback test
+// progress callback test + persistent thinking status after search completes
 const events = [];
 board = initialBoard(); turn='b'; cpuSide='b';
 castling={wK:true,wQ:true,bK:true,bQ:true}; ep=null; halfmove=0; fullmove=1;
@@ -95,12 +97,15 @@ await pickCpuMoveIterative(4, 300, info=>{
   events.push(info);
   setThinkingArrows(info.cands, info);
 });
+const statusAfter = thinkingEl.textContent;
+clearThinking();
 if(!events.some(e=>e.cands && e.cands.length)) throw new Error('progress callback missing candidate arrows');
 if(!events.some(e=>e.depth && e.best)) throw new Error('progress callback missing depth/best');
-if(!/^CPU d[0-9]+ [(][0-9]+[/][0-9]+[)] - [a-h][1-8][a-h][1-8] · [0-9]+ms · [0-9]+n/.test(thinkingEl.textContent)) throw new Error('thinking status text missing: '+thinkingEl.textContent);
+if(!/^CPU d[0-9]+ [(][0-9]+[/][0-9]+[)] - [a-h][1-8][a-h][1-8] · [0-9]+ms · [0-9]+n/.test(statusAfter)) throw new Error('thinking status text missing: '+statusAfter);
+if(thinkingEl.textContent !== statusAfter) throw new Error('thinking status lost after search: '+thinkingEl.textContent);
 console.log('arrow progress events:', events.length, '| status:', thinkingEl.textContent);
 
-// move list display (regression)
+// SAN move list (internal state; panel removed by request)
 board = initialBoard(); turn='w'; cpuSide='b';
 castling={wK:true,wQ:true,bK:true,bQ:true}; ep=null; halfmove=0; fullmove=1;
 moveList = [];
@@ -109,12 +114,10 @@ const e4 = legalMoves(board,'w',{castling,ep,halfmove,fullmove}).find(m=>m.from.
 applyMove(e4);
 const e5 = legalMoves(board,'b',{castling,ep,halfmove,fullmove}).find(m=>m.from.r===1&&m.from.c===4&&m.to.r===3&&m.to.c===4);
 applyMove(e5);
-renderMoves();
-console.log('move list:', movesEl.textContent.replace(/\\n/g,' | '));
-if(movesEl.textContent !== '1. e4 e5') throw new Error('move list broken: '+movesEl.textContent);
+if(moveList.join(' ') !== 'e4 e5') throw new Error('move list broken: '+moveList.join(' '));
+console.log('move list:', moveList.join(' '));
 restoreState(before);
-renderMoves();
-if(movesEl.textContent !== '-') throw new Error('undo move list broken');
+if(moveList.length !== 0) throw new Error('undo move list broken');
 
 // castling (O-O / O-O-O) regression
 board = initialBoard();
@@ -130,16 +133,15 @@ moveList = [];
 applyMove(oo);
 if(board[7][6]!=='wK' || board[7][5]!=='wR' || board[7][7]!==null) throw new Error('O-O rook/king placement wrong');
 if(castling.wK || castling.wQ) throw new Error('castling rights not cleared');
-renderMoves();
-console.log('castling SAN:', movesEl.textContent);
-if(movesEl.textContent !== '1. O-O') throw new Error('castling SAN wrong: '+movesEl.textContent);
+console.log('castling SAN:', moveList.join(' '));
+if(moveList.join(' ') !== 'O-O') throw new Error('castling SAN wrong: '+moveList.join(' '));
 
 // adaptive strategic budget (Max level)
 board = initialBoard(); turn='w'; cpuSide='b';
 const openPlan = adaptiveSearchPlan(board, st0, 'w');
 const midPlan = adaptiveSearchPlan(kiwi, stK, 'w');
 console.log('adaptive Max opening:', openPlan.timeMs+'ms ('+openPlan.complexity.toFixed(2)+')', 'middlegame:', midPlan.timeMs+'ms ('+midPlan.complexity.toFixed(2)+')');
-if(!(openPlan.timeMs > 0 && midPlan.timeMs > openPlan.timeMs && midPlan.timeMs <= 30000)) throw new Error('adaptive budget mismatch');
+if(!(openPlan.timeMs > 0 && midPlan.timeMs > openPlan.timeMs && midPlan.timeMs <= 60000 && openPlan.maxDepth >= 24)) throw new Error('adaptive budget mismatch');
 
 // FIDE en passant square is only set when an adjacent enemy pawn can capture
 board = initialBoard(); turn='w'; cpuSide='b';
@@ -173,7 +175,7 @@ console.log('repetition + undo: OK');
 board = initialBoard(); turn='b'; cpuSide='b';
 castling={wK:true,wQ:true,bK:true,bQ:true}; ep=null; halfmove=0; fullmove=1;
 const tok = ++gameToken;
-const stale = pickCpuMoveIterative(14, 1000, ()=>{}, tok);
+const stale = pickCpuMoveIterative(24, 1000, ()=>{}, tok);
 gameToken++;
 if(await stale !== null) throw new Error('stale CPU search was not cancelled');
 console.log('stale search cancel: OK');
@@ -186,6 +188,19 @@ sfxForMove(e4s, 'e4'); sfxEnd('win'); sfxEnd('draw');
 updateSoundBtn();
 if(soundBtn.textContent !== '🔊') throw new Error('sound button label wrong: '+soundBtn.textContent);
 console.log('offline audio: OK');
+
+// UI changes: rotate board button, red last-move highlight, no level box / move list panel
+if(!/\\.sq\\.last\\s*\\{[^}]*ff3b30/.test(html)) throw new Error('last-move highlight is not red');
+if(/level-max|moves-panel/.test(html)) throw new Error('obsolete level box or move list panel still present');
+const flipHandlers = document.getElementById('flipBtn').listeners.click || [];
+if(flipHandlers.length !== 1) throw new Error('flip button missing handler');
+const v0 = viewSide;
+flipHandlers[0]();
+if(viewSide === v0) throw new Error('flip button did not rotate board');
+render();
+flipHandlers[0]();
+if(viewSide !== v0) throw new Error('flip button did not rotate back');
+console.log('board flip + UI layout: OK');
 
 console.log('ENGINE TEST OK');
 `;

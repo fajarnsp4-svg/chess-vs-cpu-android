@@ -54,7 +54,7 @@
   .sq.light { background: var(--light); }
   .sq.dark { background: var(--dark); }
   .sq.selected { box-shadow: inset 0 0 0 4px #f6f669; background-blend-mode: multiply; }
-  .sq.last { box-shadow: inset 0 0 0 4px rgba(255, 235, 59, 0.55); }
+  .sq.last { box-shadow: inset 0 0 0 5px #ff3b30, inset 0 0 20px rgba(255,59,48,0.6); }
   .sq.thinking-from { box-shadow: inset 0 0 0 5px #ff9800, inset 0 0 22px rgba(255,152,0,0.65); animation: thinkPulse 0.9s ease-in-out infinite; }
   .sq.thinking-to { box-shadow: inset 0 0 0 5px #00e676, inset 0 0 22px rgba(0,230,118,0.6); animation: thinkPulse 0.9s ease-in-out infinite; }
   @keyframes thinkPulse { 0%,100% { filter: brightness(1); } 50% { filter: brightness(1.22); } }
@@ -88,15 +88,7 @@
   button { background: #2e7d32; border: none; font-weight: 700; cursor: pointer; }
   button:active { filter: brightness(1.1); }
   button.secondary { background: #555; }
-  .level-max {
-    width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #444;
-    background: #333; color: #7fbf4a; font-size: 14px; font-weight: 700; text-align: center;
-  }
-  .moves-panel {
-    margin-top: 10px; background: var(--panel); border-radius: 10px; padding: 10px 12px;
-  }
-  .moves-panel .title { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
-  #moves { font-size: 13px; color: #ddd; max-height: 110px; overflow-y: auto; line-height: 1.6; word-wrap: break-word; white-space: pre-wrap; }
+  #flipBtn { background: #455a64; }
   .promo-modal {
     position: absolute; inset: 0; background: rgba(0,0,0,0.6);
     display: none; align-items: center; justify-content: center; z-index: 10;
@@ -148,10 +140,7 @@
   </div>
 
   <div class="controls">
-    <div>
-      <label>Level CPU</label>
-      <div class="level-max">Max</div>
-    </div>
+    <button id="flipBtn">🔄 Putar Papan</button>
     <div>
       <label for="side">Main sebagai</label>
       <select id="side">
@@ -163,11 +152,7 @@
     <button id="undoBtn" class="secondary">Undo</button>
   </div>
 
-  <div class="moves-panel">
-    <div class="title">Langkah</div>
-    <div id="moves">-</div>
-  </div>
-  <div class="footer">Mesin catur sederhana (minimax + alpha-beta). Offline.</div>
+  <div class="footer">Mesin catur Max adaptif (alpha-beta + PVS + TT). Offline.</div>
 </div>
 <script src="sounds.js"></script>
 <script>
@@ -188,7 +173,7 @@ const PST = {
 
 let board, turn, castling, ep, halfmove, fullmove;
 let selected = null, legalForSelected = [], lastMove = null;
-let gameOver = false, playerSide = 'w', cpuSide = 'b';
+let gameOver = false, playerSide = 'w', cpuSide = 'b', viewSide = 'w';
 let moveHistory = []; // for undo (stores state)
 let moveList = [];
 let pendingPromo = null;
@@ -236,6 +221,8 @@ function resetGame() {
   document.getElementById('promoModal').classList.remove('show');
   playerSide = document.getElementById('side').value;
   cpuSide = playerSide === 'w' ? 'b' : 'w';
+  viewSide = playerSide;
+  thinkingEl.textContent = '';
   render(); updateStatus();
   const tok = gameToken;
   if (turn === cpuSide) setTimeout(()=>cpuMove(tok), 250);
@@ -628,7 +615,6 @@ function sfxForMove(m, san){
 const boardEl = document.getElementById('board');
 const statusEl = document.getElementById('status');
 const thinkingEl = document.getElementById('thinking');
-const movesEl = document.getElementById('moves');
 const arrowLayer = document.getElementById('arrowLayer');
 let thinkingArrows = []; // [{m, val}] kandidat yang sedang dipertimbangkan CPU
 function svgEl(tag, attrs){
@@ -640,9 +626,9 @@ function drawThinkingArrows(){
   for(const child of Array.from(arrowLayer.children || [])){
     if(child.tagName !== 'defs') arrowLayer.removeChild(child);
   }
-  // koordinat tampilan mengikuti orientasi papan (playerSide)
-  const vx = c => (playerSide==='w' ? c : 7-c) * 100 + 50;
-  const vy = r => (playerSide==='w' ? r : 7-r) * 100 + 50;
+  // koordinat tampilan mengikuti orientasi papan (viewSide)
+  const vx = c => (viewSide==='w' ? c : 7-c) * 100 + 50;
+  const vy = r => (viewSide==='w' ? r : 7-r) * 100 + 50;
   thinkingArrows.slice(0,3).forEach((cand, idx)=>{
     const m = cand.m;
     const x1 = vx(m.from.c), y1 = vy(m.from.r);
@@ -676,7 +662,6 @@ function setThinkingArrows(cands, info){
 }
 function clearThinking(){
   thinkingArrows = [];
-  thinkingEl.textContent = '';
   drawThinkingArrows();
   // hapus highlight kotak dari render terakhir
   for(const sq of boardEl.querySelectorAll('.thinking-from,.thinking-to')) sq.classList.remove('thinking-from','thinking-to');
@@ -691,9 +676,9 @@ function render(){
 
   for(let vr=0; vr<8; vr++){
     for(let vc=0; vc<8; vc++){
-      // display orientation: playerSide white => rank 8 at top (r=0), file a left
-      const r = (playerSide==='w') ? vr : 7-vr;
-      const c = (playerSide==='w') ? vc : 7-vc;
+      // display orientation: viewSide white => rank 8 at top (r=0), file a left
+      const r = (viewSide==='w') ? vr : 7-vr;
+      const c = (viewSide==='w') ? vc : 7-vc;
       const sq = document.createElement('div');
       const isLight = (r+c)%2===0;
       sq.className = 'sq ' + (isLight?'light':'dark');
@@ -738,17 +723,6 @@ function render(){
     }
   }
   drawThinkingArrows();
-  renderMoves();
-}
-
-function renderMoves(){
-  if(moveList.length===0){ movesEl.textContent='-'; return; }
-  const lines=[];
-  for(let i=0;i<moveList.length;i+=2){
-    lines.push((Math.floor(i/2)+1) + '. ' + moveList[i] + (moveList[i+1] ? ' ' + moveList[i+1] : ''));
-  }
-  movesEl.textContent = lines.join('\n');
-  movesEl.scrollTop = movesEl.scrollHeight;
 }
 
 function onSquareClick(e){
@@ -902,22 +876,27 @@ function orderMovesFast(moves,b,ttMove,ply,color){
 function quiescenceTimed(b, state, alpha, beta, color, depth){
   searchNodes++;
   if((searchNodes & 511) === 0 && performance.now() > searchDeadline) return null;
+  const checked = inCheck(b, color);
   const stand = evaluate(b);
-  if(color==='w'){
-    if(stand >= beta) return beta;
-    if(stand > alpha) alpha = stand;
-  } else {
-    if(stand <= alpha) return alpha;
-    if(stand < beta) beta = stand;
+  if(!checked){
+    if(color==='w'){
+      if(stand >= beta) return beta;
+      if(stand > alpha) alpha = stand;
+    } else {
+      if(stand <= alpha) return alpha;
+      if(stand < beta) beta = stand;
+    }
   }
-  if(depth<=0) return stand;
-  // Delta pruning: skip hopeless captures
-  if(stand + 1050 < alpha) return alpha;
-  if(stand - 1050 > beta) return beta;
+  if(depth<=0) return checked ? (color==='w' ? -99000 : 99000) : stand;
+  if(!checked){
+    // Delta pruning: skip hopeless captures
+    if(stand + 1050 < alpha) return alpha;
+    if(stand - 1050 > beta) return beta;
+  }
 
   const st = {castling:state.castling, ep:state.ep, halfmove:state.halfmove, fullmove:state.fullmove};
-  const all = legalMoves(b,color,st).filter(m=>m.capture || m.promo);
-  if(all.length===0) return stand;
+  const all = checked ? legalMoves(b,color,st) : legalMoves(b,color,st).filter(m=>m.capture || m.promo);
+  if(all.length===0) return checked ? (color==='w' ? -99000 : 99000) : stand;
   const ordered = orderMovesFast(all,b,null,30,color);
   if(color==='w'){
     let value = stand;
@@ -987,27 +966,37 @@ function minimaxTimed(b, state, depth, alpha, beta, color, ply, maxPly, allowNul
   }
   const ordered = orderMovesFast(moves,b,ttMove,ply,color);
   const hist = historyTbl[color==='w'?0:1];
+  const kill = killers[ply];
   let best = color==='w' ? -Infinity : Infinity;
   let bestM = ordered[0].m;
-  let first = true;
+  const futilityStand = (depth<=2 && !checked && ply>0 && alpha>-90000 && beta<90000) ? evaluate(b) : null;
 
-  for(const {m} of ordered){
+  for(let idx=0; idx<ordered.length; idx++){
+    const {m} = ordered[idx];
     const res = makeMoveOn(b,m,st);
+    const nextColor = color==='w' ? 'b' : 'w';
     let val;
-    if(first){
-      val = minimaxTimed(res.b,res.state,depth-1,alpha,beta,color==='w'?'b':'w',ply+1,maxPly,true);
-      first = false;
-    } else if(color==='w'){
-      // PVS zero-window scout (maximizing node)
-      val = minimaxTimed(res.b,res.state,depth-1,alpha,alpha+1,color==='w'?'b':'w',ply+1,maxPly,true);
-      if(val!==null && val>alpha && val<beta){
-        val = minimaxTimed(res.b,res.state,depth-1,alpha,beta,color==='w'?'b':'w',ply+1,maxPly,true);
-      }
+    if(idx===0){
+      val = minimaxTimed(res.b,res.state,depth-1,alpha,beta,nextColor,ply+1,maxPly,true);
     } else {
-      // PVS zero-window scout (minimizing node)
-      val = minimaxTimed(res.b,res.state,depth-1,beta-1,beta,color==='w'?'b':'w',ply+1,maxPly,true);
+      // Futility pruning: skip hopeless quiet moves at shallow frontier nodes
+      if(futilityStand!==null && idx>=4 && !m.capture && !m.promo && !m.castle && !inCheck(res.b,nextColor)){
+        const margin = 200 + 120*depth;
+        if(color==='w' && futilityStand + margin <= alpha) continue;
+        if(color==='b' && futilityStand - margin >= beta) continue;
+      }
+      const killer = kill && (sameMove(m,kill[0]) || sameMove(m,kill[1]));
+      const quiet = !m.capture && !m.promo && !m.castle && !checked && !sameMove(m,ttMove) && !killer && !inCheck(res.b,nextColor);
+      const reduction = quiet && depth>=3 && idx>=3 ? (idx>=8 && depth>=5 ? 2 : 1) : 0;
+      // PVS zero-window scout + Late Move Reduction
+      const scoutAlpha = color==='w' ? alpha : beta-1;
+      const scoutBeta  = color==='w' ? alpha+1 : beta;
+      val = minimaxTimed(res.b,res.state,depth-1-reduction,scoutAlpha,scoutBeta,nextColor,ply+1,maxPly,true);
+      if(val!==null && reduction>0 && ((color==='w' && val>alpha) || (color==='b' && val<beta))){
+        val = minimaxTimed(res.b,res.state,depth-1,scoutAlpha,scoutBeta,nextColor,ply+1,maxPly,true);
+      }
       if(val!==null && val>alpha && val<beta){
-        val = minimaxTimed(res.b,res.state,depth-1,alpha,beta,color==='w'?'b':'w',ply+1,maxPly,true);
+        val = minimaxTimed(res.b,res.state,depth-1,alpha,beta,nextColor,ply+1,maxPly,true);
       }
     }
     if(val===null) return null;
@@ -1063,12 +1052,9 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress, token){
   let lastYield = start;
   let prevBest = null, prevVal = null, stable = 0;
 
-  for(let depth=1; depth<=maxDepth; depth++){
-    if(token !== undefined && token !== gameToken) return null;
-    let alpha = -Infinity, beta = Infinity;
+  async function runRoot(depth, ordered, alpha, beta){
     let bestVal = cpuSide==='w' ? -Infinity : Infinity;
     let bestM = null;
-    const ordered = orderMovesFast(moves, rootBoard, best, 0, cpuSide);
     let completed = true;
     const rootScores = [];
     for(let i=0; i<ordered.length; i++){
@@ -1111,7 +1097,23 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress, token){
         lastYield = performance.now();
       }
     }
-    if(!completed) break;
+    return {completed, bestVal, bestM, rootScores};
+  }
+
+  for(let depth=1; depth<=maxDepth; depth++){
+    if(token !== undefined && token !== gameToken) return null;
+    const ordered = orderMovesFast(moves, rootBoard, best, 0, cpuSide);
+    let res = await runRoot(depth, ordered, -Infinity, Infinity);
+    if(res === null) return null;
+    // Aspiration window around previous score, re-search full window on fail
+    if(res.completed && depth>=5 && prevVal!==null && Math.abs(prevVal)<90000){
+      const a = prevVal - 60, b = prevVal + 60;
+      const asp = await runRoot(depth, ordered, a, b);
+      if(asp === null) return null;
+      if(asp.completed && asp.bestVal>a && asp.bestVal<b) res = asp;
+    }
+    if(!res.completed) break;
+    const {bestVal, bestM, rootScores} = res;
     if(bestM) best = bestM;
     completedDepth = depth;
     if(prevBest && sameMove(best, prevBest) && Math.abs(bestVal - prevVal) < 30) stable++;
@@ -1125,8 +1127,8 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress, token){
       lastYield = performance.now();
     }
     if(isFinite(bestVal) && Math.abs(bestVal) > 90000) break; // mate found
-    // Strategically confident: same best move & stable score across 3 depths
-    if(completedDepth >= 6 && stable >= 3 && performance.now()-start > timeMs*0.3) break;
+    // Strategically confident: same best move & stable score across 4 deep plies
+    if(completedDepth >= 10 && stable >= 4 && performance.now()-start > timeMs*0.25) break;
     if(performance.now() >= searchDeadline) break;
   }
   lastSearchInfo = 'd' + completedDepth + ' · ' + searchNodes + 'n';
@@ -1169,9 +1171,9 @@ function adaptiveSearchPlan(b, state, color){
   if(nonPawn <= 4) complexity *= 0.72;
   if(state.halfmove >= 80) complexity *= 0.5;
   complexity = Math.max(0.12, Math.min(1, complexity));
-  const maxMs = 30000;
-  const minMs = 600;
-  return {maxDepth: 14, timeMs: Math.round(minMs + (maxMs-minMs)*complexity), complexity};
+  const maxMs = 60000;
+  const minMs = 800;
+  return {maxDepth: 24, timeMs: Math.round(minMs + (maxMs-minMs)*complexity), complexity};
 }
 
 async function cpuMove(token){
@@ -1218,7 +1220,13 @@ document.getElementById('undoBtn').addEventListener('click', ()=>{
   gameOver=false;
   selected=null; legalForSelected=[];
   clearThinking();
+  thinkingEl.textContent = '';
   render(); updateStatus();
+});
+
+document.getElementById('flipBtn').addEventListener('click', ()=>{
+  viewSide = viewSide==='w' ? 'b' : 'w';
+  render();
 });
 
 document.getElementById('side').addEventListener('change', ()=>{
