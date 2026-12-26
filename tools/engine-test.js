@@ -149,6 +149,20 @@ if(castling.wK || castling.wQ) throw new Error('castling rights not cleared');
 console.log('castling SAN:', moveList.join(' '));
 if(moveList.join(' ') !== 'O-O') throw new Error('castling SAN wrong: '+moveList.join(' '));
 
+// Null-move pruning must be colour-aware (scores are white-positive): black must
+// not instantly cut off a winning position just because a null move hurts black.
+{
+  const nb = Array.from({length:8},()=>Array(8).fill(null));
+  const put = (sq,p)=>{ nb[8-Number(sq[1])]['abcdefgh'.indexOf(sq[0])]=p; };
+  for(const [sq,p] of Object.entries({d8:'bQ',a8:'bR',g8:'bK',f7:'bP',g7:'bP',h7:'bP',
+      d4:'wQ',a1:'wR',g1:'wK',a2:'wP',b2:'wP',c2:'wP',f2:'wP',g2:'wP',h2:'wP'})) put(sq,p);
+  const nst = {castling:{wK:false,wQ:false,bK:false,bQ:false},ep:null,halfmove:0,fullmove:25};
+  TT.clear(); searchDeadline=performance.now()+5000; searchNodes=0;
+  const nv = minimaxTimed(nb,nst,4,-200,200,'b',0,4,true);
+  if(nv >= 0) throw new Error('black null-move cutoff hid a free queen: '+nv+' (nodes '+searchNodes+')');
+  console.log('colour-aware null-move pruning: OK');
+}
+
 // opponent modelling: predict user's likely replies and avoid traps among near-tied moves
 {
   const pb = Array.from({length:8},()=>Array(8).fill(null));
@@ -242,7 +256,7 @@ if(!html.includes('engine-worker.js') || !html.includes('pickBestCandidate')) th
 const mA = {from:{r:6,c:4},to:{r:4,c:4}}, mB = {from:{r:6,c:0},to:{r:4,c:0}};
 const ranked = pickBestCandidate([
   {move:mA, depth:6, val:20}, {move:mB, depth:7, val:10}, {move:mB, depth:7, val:5}
-]);
+], 'w');
 if(!sameMove(ranked.move, mB)) throw new Error('parallel candidate selection wrong');
 console.log('parallel Lazy SMP wiring: OK');
 

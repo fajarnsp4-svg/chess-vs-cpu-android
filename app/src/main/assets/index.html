@@ -427,7 +427,7 @@ function runWorkers(plan, myToken){
     catch(err){ clearTimeout(timer); w.removeEventListener('message', onMsg); resolve(null); }
   }))).then(res=>res.filter(x=>x && x.move));
 }
-function pickBestCandidate(list){
+function pickBestCandidate(list, side){
   let best=null;
   for(const c of list){
     if(!best){ best=c; continue; }
@@ -435,7 +435,8 @@ function pickBestCandidate(list){
     else if(c.depth === best.depth){
       const votesA = list.filter(x=>sameMove(x.move,c.move)).length;
       const votesB = list.filter(x=>sameMove(x.move,best.move)).length;
-      if(votesA > votesB || (votesA===votesB && c.val > best.val)) best=c;
+      const betterVal = side==='w' ? c.val > best.val : c.val < best.val;
+      if(votesA > votesB || (votesA===votesB && betterVal)) best=c;
     }
   }
   return best;
@@ -463,7 +464,7 @@ async function cpuMove(token){
   const cands = [];
   if(mainMove) cands.push({move:mainMove, depth:lastSearchDepth, val:lastSearchVal, nodes:searchNodes, ms:Math.round(performance.now()-t0)});
   for(const r of results) cands.push({move:r.move, depth:r.depth||0, val:r.val||0, nodes:r.nodes||0, ms:r.ms||0});
-  const chosen = pickBestCandidate(cands);
+  const chosen = pickBestCandidate(cands, cpuSide);
   if(!chosen){ clearThinking(); updateStatus(); return; }
   if(chosen !== cands[0] && /^CPU d/.test(thinkingEl.textContent)){
     thinkingEl.textContent = 'CPU d' + chosen.depth + ' - ' + moveLabel(chosen.move) + ' · ' + chosen.ms + 'ms · ' + chosen.nodes + 'n';

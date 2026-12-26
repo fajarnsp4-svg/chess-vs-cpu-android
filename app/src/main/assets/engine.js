@@ -604,7 +604,8 @@ function quiescenceTimed(b, state, alpha, beta, color, depth){
       if(stand < beta) beta = stand;
     }
   }
-  if(depth<=0) return checked ? (color==='w' ? -99000 : 99000) : stand;
+  // Never invent a mate score just because the qsearch horizon ended while in check
+  if(depth<=0) return stand;
   if(!checked){
     // Delta pruning: skip hopeless captures
     if(stand + 1050 < alpha) return alpha;
@@ -657,32 +658,35 @@ function minimaxTimed(b, state, depth, alpha, beta, color, ply, maxPly, allowNul
   let ttMove = null;
   if(tt){
     ttMove = tt.m;
-    if(tt.d >= depth && Math.abs(tt.val) < 90000){
-      if(tt.f === TT_EXACT) return tt.val;
-      if(tt.f === TT_LOWER && tt.val >= beta) return tt.val;
-      if(tt.f === TT_UPPER && tt.val <= alpha) return tt.val;
+    if(tt.d >= depth){
+      // Normalize mate scores from stored ply to current ply
+      const tv = tt.val > 90000 ? tt.val - ply : (tt.val < -90000 ? tt.val + ply : tt.val);
+      if(tt.f === TT_EXACT) return tv;
+      if(tt.f === TT_LOWER && tv >= beta) return tv;
+      if(tt.f === TT_UPPER && tv <= alpha) return tv;
     }
   }
 
-  // Null-move pruning
-  if(allowNull && !checked && depth>=3 && beta < 90000 && hasEnoughForNull(b)){
+  // Null-move pruning (scores are white-positive: white fails high, black fails low)
+  if(allowNull && !checked && depth>=3 && hasEnoughForNull(b)){
     const nullState = {castling:{...state.castling}, ep:null, halfmove:state.halfmove+1, fullmove:state.fullmove};
     const R = depth >= 6 ? 3 : 2;
-    const nv = minimaxTimed(b,nullState,depth-1-R,beta-1,beta,color==='w'?'b':'w',ply+1,maxPly,false);
-    if(nv===null) return null;
-    if(nv >= beta) return beta;
+    if(color==='w' && beta < 90000){
+      const nv = minimaxTimed(b,nullState,depth-1-R,beta-1,beta,'b',ply+1,maxPly,false);
+      if(nv===null) return null;
+      if(nv >= beta) return beta;
+    } else if(color==='b' && alpha > -90000){
+      const nv = minimaxTimed(b,nullState,depth-1-R,alpha,alpha+1,'w',ply+1,maxPly,false);
+      if(nv===null) return null;
+      if(nv <= alpha) return alpha;
+    }
   }
 
   // Reverse futility pruning (static null-move) when plenty of non-pawn material remains
-  if(!checked && ply>0 && depth<=4 && beta<90000 && alpha>-90000 && hasEnoughForNull(b)){
-    const standEval = evaluate(b);
-    if(standEval - (100 + 80*depth) >= beta) return beta;
-  }
-  // Razoring: at shallow depths, if static eval is far below alpha, verify with quiescence
-  if(!checked && ply>0 && depth<=2 && alpha>-90000 && beta<90000 && !hasEnoughForNull(b)){
-    const rz = quiescenceTimed(b,state,alpha,beta,color,6);
-    if(rz===null) return null;
-    if(rz + 120*depth <= alpha) return rz;
+  if(!checked && ply>0 && depth<=4 && alpha>-90000 && beta<90000 && hasEnoughForNull(b)){
+    const standEval = evaluate(b), margin = 100 + 80*depth;
+    if(color==='w' && standEval - margin >= beta) return beta;
+    if(color==='b' && standEval + margin <= alpha) return alpha;
   }
 
   const moves = legalMovesFast(b,color,state);
@@ -760,7 +764,8 @@ function minimaxTimed(b, state, depth, alpha, beta, color, ply, maxPly, allowNul
   const flag = best <= origAlpha ? TT_UPPER : (best >= origBeta ? TT_LOWER : TT_EXACT);
   if(TT.size > 250000) TT.clear();
   const prev = TT.get(key);
-  if(!prev || depth + 2 >= prev.d) TT.set(key, {d:depth, val:best, f:flag, m:bestM});
+  const storedVal = best > 90000 ? best + ply : (best < -90000 ? best - ply : best);
+  if(!prev || depth + 2 >= prev.d) TT.set(key, {d:depth, val:storedVal, f:flag, m:bestM});
   return best;
 }
 
@@ -782,13 +787,14 @@ function userReplyPrior(m, b, oppColor, fm){
 }
 function predictUserAndChoose(rootBoard, state0, cpuSide, sorted, start, timeMs, token){
   const bestVal = sorted[0].val;
-  const pool = sorted.filter(c => Math.abs(c.val - bestVal) <= 45).slice(0,3);
+  const pool = sorted.filter(c => Math.abs(c.val - bestVal) <= 25).slice(0,3);
   if(pool.length <= 1 || !isFinite(bestVal) || Math.abs(bestVal) > 90000) return sorted[0];
   const oppColor = cpuSide==='w' ? 'b' : 'w';
   const savedDeadline = searchDeadline;
-  const predEnd = performance.now() + 500;
+  const predEnd = performance.now() + 400;
   searchDeadline = predEnd;
-  const blend = (v, exp) => 0.72*v + 0.28*exp;
+  // Prediction only breaks near-ties; minimax score remains dominant
+  const blend = (v, exp) => 0.85*v + 0.15*exp;
   let chosen = sorted[0], bestAdj = blend(sorted[0].val, sorted[0].val);
   for(const c of pool){
     if(performance.now() > predEnd) break;
@@ -803,9 +809,8 @@ function predictUserAndChoose(rootBoard, state0, cpuSide, sorted, start, timeMs,
       const val = withMoveFast(rootBoard, c.m, state0, ()=>
         withMoveFast(rootBoard, r, state0, ()=>minimaxTimed(rootBoard, state0, 1, -Infinity, Infinity, cpuSide, 2, 2, true)));
       if(val===null) continue;
-      // val is from CPU's perspective; weight by how likely the user is to play
-      // the reply and how good that reply is for the user (-val)
-      const quality = -val;
+      // Scores are white-positive: white wants high val, black wants low val
+      const quality = oppColor==='w' ? val : -val;
       const w = Math.exp(Math.max(-20, Math.min(20, prior*1.5 + quality/70)));
       sumW += w; sumWV += w*val;
     }
@@ -919,18 +924,17 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress, token){
       lastYield = performance.now();
     }
     if(isFinite(bestVal) && Math.abs(bestVal) > 90000) break; // mate found
-    // Strategically confident: same best move & stable score across 4 deep plies
-    if(completedDepth >= 10 && stable >= 4 && performance.now()-start > timeMs*0.25) break;
     if(performance.now() >= searchDeadline) break;
   }
+  let finalVal = prevVal;
   if(finalRootScores.length){
     const sorted = finalRootScores.slice().sort((a,b)=> cpuSide==='w' ? b.val-a.val : a.val-b.val);
     const chosen = predictUserAndChoose(rootBoard, state0, cpuSide, sorted, start, timeMs, token);
-    if(chosen && chosen.m) best = chosen.m;
+    if(chosen && chosen.m){ best = chosen.m; finalVal = chosen.val; }
   }
   lastSearchInfo = 'd' + completedDepth + ' · ' + searchNodes + 'n';
   lastSearchDepth = completedDepth;
-  lastSearchVal = prevVal;
+  lastSearchVal = finalVal;
   return best;
 }
 
