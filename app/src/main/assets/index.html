@@ -71,6 +71,15 @@
   .piece { display: block; width: 94%; height: 94%; pointer-events: none; }
   .piece.w { filter: drop-shadow(0 2px 1px rgba(0,0,0,0.5)); }
   .piece.b { filter: drop-shadow(0 2px 1px rgba(0,0,0,0.32)); }
+  .captured {
+    margin: 0 6px; min-height: 22px; display: flex; flex-wrap: wrap;
+    align-items: center; gap: 1px; line-height: 1;
+  }
+  #capTop { margin-bottom: 4px; }
+  #capBottom { margin-top: 4px; }
+  .cap-label { font-size: 10px; color: var(--muted); margin-right: 6px; white-space: nowrap; }
+  .cap-piece { width: 18px; height: 18px; flex: 0 0 auto; }
+  .cap-empty { font-size: 11px; color: var(--muted); }
   .coords { position: absolute; font-size: 10px; font-weight: 700; opacity: 0.7; pointer-events: none; }
   .coords.file { bottom: 2px; right: 3px; }
   .coords.rank { top: 2px; left: 3px; }
@@ -126,6 +135,8 @@
     <div id="thinking"></div>
   </div>
 
+  <div class="captured" id="capTop"></div>
+
   <div class="board-wrap">
     <div id="board"></div>
     <svg id="arrowLayer" viewBox="0 0 800 800" preserveAspectRatio="none">
@@ -145,6 +156,8 @@
       </div>
     </div>
   </div>
+
+  <div class="captured" id="capBottom"></div>
 
   <div class="controls">
     <button id="flipBtn">🔄 Putar Papan</button>
@@ -263,6 +276,41 @@ function clearThinking(){
   for(const sq of boardEl.querySelectorAll('.thinking-from,.thinking-to')) sq.classList.remove('thinking-from','thinking-to');
 }
 
+// Bidak yang pernah dimakan tiap sisi, dihitung dari selisih material antar posisi
+// (tahan undo, promosi, en passant & restoreLive).
+function capturedBySide(){
+  const cap = {w:[], b:[]}; // cap[side] = bidak milik 'side' yang sudah dimakan
+  const states = moveHistory.concat([{board}]);
+  for(let i=1;i<states.length;i++){
+    const prevB = states[i-1].board, nextB = states[i].board;
+    const lost = states[i-1].turn==='w' ? 'b' : 'w';
+    const before = {}, after = {};
+    for(let r=0;r<8;r++) for(let c=0;c<8;c++){
+      const p = prevB[r][c]; if(p && p[0]===lost) before[p]=(before[p]||0)+1;
+      const q = nextB[r][c]; if(q && q[0]===lost) after[q]=(after[q]||0)+1;
+    }
+    for(const k in before){
+      const diff = before[k] - (after[k]||0);
+      for(let j=0;j<diff;j++) cap[lost].push(k);
+    }
+  }
+  return cap;
+}
+function renderCaptured(){
+  const cap = capturedBySide();
+  const ord = {q:0,r:1,b:2,n:3,p:4};
+  const fmt = arr => arr.slice().sort((a,b)=>ord[a[1]]-ord[b[1]] || (a[0]<b[0]?-1:1))
+    .map(p=>'<img class="cap-piece" src="pieces/'+p+'.svg" alt="">').join('');
+  const by = side => cap[side==='w' ? 'b' : 'w']; // bidak yang dimakan oleh 'side'
+  const label = side => (side===playerSide ? 'Kamu' : 'CPU') +
+    ' (' + (side==='w'?'Putih':'Hitam') + ') makan';
+  const topSide = viewSide==='w' ? 'b' : 'w';
+  const topEl = document.getElementById('capTop'), botEl = document.getElementById('capBottom');
+  if(!topEl || !botEl) return;
+  topEl.innerHTML = '<span class="cap-label">'+label(topSide)+'</span>' + (fmt(by(topSide)) || '<span class="cap-empty">-</span>');
+  botEl.innerHTML = '<span class="cap-label">'+label(viewSide)+'</span>' + (fmt(by(viewSide)) || '<span class="cap-empty">-</span>');
+}
+
 function render(){
   boardEl.innerHTML='';
   const st = {castling,ep,halfmove,fullmove};
@@ -320,6 +368,7 @@ function render(){
     }
   }
   drawThinkingArrows();
+  renderCaptured();
 }
 
 function onSquareClick(e){
@@ -442,13 +491,13 @@ function sfPlan(){
   }
   const ph = Math.min(1, phase/24); // 0 = endgame, 1 = pembukaan
   const checked = inCheck(board, turn);
-  // Pembukaan (langkah awal, material masih lengkap): cukup kedalaman ringan & cepat,
+  // Pembukaan (10 langkah awal, material masih lengkap): cukup kedalaman ringan & cepat,
   // tidak perlu analisa mendalam; kekuatan penuh mulai setelah fase pembukaan.
-  if(moveHistory.length < 12 && ph >= 0.8){
+  if(moveHistory.length < 10 && ph >= 0.8){
     const max = checked ? 20 : 18;
     return {
       minDepth: 14, maxDepth: max,
-      minThinkMs: 600, softMs: 1500, maxThinkMs: 5000, opening: true
+      minThinkMs: 600, softMs: 1500, maxThinkMs: 5000, ponderThinkMs: 5000, opening: true
     };
   }
   let max = Math.round(26 + 4*ph + (checked?1:0) + Math.min(2, Math.floor(captures/4)));
@@ -458,11 +507,11 @@ function sfPlan(){
   const softMs = Math.round(9000 + 6500*ph + (checked?2000:0) + Math.min(3000, captures*300));
   return {
     minDepth: Math.max(20, max - 3), maxDepth: max,
-    minThinkMs, softMs, maxThinkMs: 20000
+    minThinkMs, softMs, maxThinkMs: 20000, ponderThinkMs: 60000
   };
 }
 
-/* ===== Pondering: memakai waktu pemain tanpa menaikkan plafon 20 dtk ===== */
+/* ===== Pondering: memakai waktu pemain (maks 60 dtk) tanpa menaikkan plafon mikir 20 dtk ===== */
 let ponderEnabled = true;
 try{ ponderEnabled = localStorage.getItem('caturPonder') !== '0'; }catch(e){}
 let ponderHit = null;        // {token, promise} bila langkah pemain cocok dengan prediksi
@@ -497,7 +546,7 @@ function startPonder(expectedUci, ponderFen, baseFen){
   stopPonderTicker();
   thinkingEl.textContent = 'Stockfish 19 pondering...';
   const pplan = sfPlan();
-  sfPonder(ponderFen, {maxThinkMs: pplan.maxThinkMs || 20000, maxDepth: pplan.maxDepth || 28}, expectedUci);
+  sfPonder(ponderFen, {maxThinkMs: pplan.ponderThinkMs || 60000, maxDepth: pplan.maxDepth || 28}, expectedUci);
   ponderTicker = setInterval(()=>{
     const l = sfPonderLive();
     if(!l){ stopPonderTicker(); if(turn===playerSide && ponderEnabled) thinkingEl.textContent=''; return; }
@@ -626,7 +675,10 @@ async function cpuMove(token){
   ponderHit = null;
   if(!hit) sfCancel();
   clearThinking();
-  thinkingEl.textContent = hit ? 'Stockfish 19 lanjut dari ponder...' : 'Memuat Stockfish 19...';
+  const hitDepth = hit ? sfStatus().depth : 0;
+  thinkingEl.textContent = hit
+    ? 'Stockfish 19 lanjut dari ponder d' + hitDepth + '...'
+    : 'Memuat Stockfish 19...';
 
   const ready = await sfWaitReady(15000);
   if(myToken !== gameToken) return;

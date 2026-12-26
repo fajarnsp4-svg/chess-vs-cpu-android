@@ -3,7 +3,8 @@
  * Baris UCI masuk lewat window.stockfishLine(line); perintah keluar lewat stockfishBridge.uci().
  * Pencarian dinamis: go depth <kedalaman adaptif>, berhenti lebih awal bila evaluasi stabil,
  * dengan plafon keras 20 detik. Saat giliran pemain, 'go ponder' memakai waktu pemain
- * untuk mencari balasan yang diprediksi (ponderhit bila tepat, stop + cari ulang bila meleset).
+ * hingga 60 detik untuk mencari balasan yang diprediksi; bila langkah cocok (ponderhit),
+ * hash, kedalaman, kandidat & evaluasi ponder langsung dipakai melanjutkan pencarian CPU.
  *
  * Serialisasi UCI: selalu hanya ada SATU pencarian aktif. sfCancel() mengirim 'stop' dan
  * menandai pencarian itu cancelled; 'bestmove' berikutnya menutupnya dengan null. Pencarian
@@ -13,7 +14,8 @@
 (function () {
   if (typeof window === 'undefined') return;
 
-  const MAX_THINK_MS = 20000;     // plafon keras: tak ada pencarian/ponder yang melebihi 20 detik
+  const MAX_THINK_MS = 20000;     // plafon keras mikir (including setelah ponderhit): 20 detik
+  const MAX_PONDER_MS = 60000;    // plafon keras pondering di waktu pemain: 60 detik
   const DEFAULT_THREADS = 8;      // Mi 17: 8 core (2 prime + 6 mid)
   const DEFAULT_HASH = 512;       // MB, aman dengan RAM > 4 GB
   const sf = {
@@ -123,12 +125,14 @@
       if (sf.pending === p && !p.stopSent && !p.cancelled) {
         p.stopSent = send('stop');
       }
-    }, Math.min(MAX_THINK_MS, plan.maxThinkMs || MAX_THINK_MS));
+    }, p.ponder
+      ? Math.min(MAX_PONDER_MS, plan.maxThinkMs || MAX_PONDER_MS)
+      : Math.min(MAX_THINK_MS, plan.maxThinkMs || MAX_THINK_MS));
     sf.pending = p;
     if (plan.multiPV && plan.multiPV > 1) send('setoption name MultiPV value ' + plan.multiPV);
     send('position fen ' + fen);
     // 'go ponder' tanpa batas depth: cari sedalam mungkin di waktu pemain, dibatasi
-    // safetyTimer 20 dtk; 'ponderhit' nanti melanjutkan hash yang sudah terisi.
+    // safetyTimer 60 dtk; 'ponderhit' nanti melanjutkan hash & riwayat yang sudah terisi.
     send(p.ponder ? 'go ponder' : 'go depth ' + (plan.maxDepth || 28));
   }
 
@@ -196,7 +200,13 @@
     p.plan = plan;
     p.onInfo = onInfo || null;
     p.onProgress = onProgress || null;
-    p.recent = [];
+    // Ponder sudah mencari posisi ini: pakai evaluasi/kedalaman terakhirnya sebagai
+    // modal early-stop & panah kandidat, lalu butuh >=1 kedalaman baru setelah hit.
+    p.recent = sf.history.slice(0, 4)
+      .filter(x => x.score !== undefined && x.depth >= (plan.minDepth || 14))
+      .map(x => ({ depth: x.depth, uci: x.uci, score: x.score }));
+    p.hitMinThinkMs = 1200;
+    p.hitDepths = 0;
     if (fen) p.fen = fen;
     const out = new Promise(resolve => {
       const orig = p.resolve;
@@ -373,7 +383,9 @@
       sf.info[mp] = entry;
       if (mp === 1) sf.latest = entry;
       if (d > sf.bestDepth) sf.bestDepth = d;
-      if (p.analysis || p.ponder) return; // analisa & ponder: kumpulkan info tanpa early-stop
+      if (p.analysis) return; // analisa: kumpulkan info tanpa early-stop
+      // Ponder juga mengisi sf.history & sf.latest: saat ponderhit, panah kandidat,
+      // evaluasi & stabilitas kedalaman langsung melanjutkan hasil ponder.
 
       const prev = sf.history[0];
       if (!prev || prev.uci !== entry.uci) sf.history.unshift(entry);
@@ -384,16 +396,20 @@
         sf.lastInfoAt = now();
         if (p.onInfo) p.onInfo({ depth: sf.bestDepth, nodes: entry.nodes, nps: entry.nps, score: scoreCp(entry) });
       }
+      if (p.ponder) return; // ponder: kumpulkan riwayat tanpa early-stop / callback
+      if (p.hitMinThinkMs) p.hitDepths = (p.hitDepths || 0) + 1;
+
       // Early-stop ketat untuk akurasi tinggi: baru berhenti bila >=3 kedalaman berturut-turut
       // memilih langkah sama dengan spread evaluasi <=4 cp (atau <=8 cp setelah softMs dengan
       // 4 kedalaman konsisten). Posisi tajam / evaluasi bergoyang memakai penuh plafon waktu.
       const plan = p.plan || {};
       const minD = plan.minDepth || 22;
-      const minThinkMs = plan.minThinkMs || 5000;
+      const minThinkMs = p.hitMinThinkMs || plan.minThinkMs || 5000;
       const softMs = plan.softMs || 14000;
       if (!p.stopSent && mp === 1 && d >= minD && entry.score !== undefined) {
         const elapsed = now() - p.t0;
         if (elapsed < minThinkMs) return;
+        if (p.hitMinThinkMs && !p.hitDepths) return; // konfirmasi >=1 kedalaman baru setelah ponderhit
         p.recent.push({ depth: d, uci: entry.uci, score: entry.score });
         if (p.recent.length > 4) p.recent.shift();
         const r = p.recent;
