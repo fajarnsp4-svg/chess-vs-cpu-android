@@ -33,11 +33,11 @@
   .wrap { width: 100%; max-width: 480px; }
   .status-bar {
     background: var(--panel); border-radius: 10px; padding: 10px 12px;
-    margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center;
-    gap: 8px; font-size: 14px; min-height: 44px;
+    margin-bottom: 10px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 4px 8px; font-size: 14px; min-height: 44px;
   }
   #status { font-weight: 600; line-height: 1.3; }
-  #thinking { color: #ffd54f; font-size: 12px; white-space: nowrap; }
+  #thinking { color: #ffd54f; font-size: 11px; white-space: nowrap; }
   .board-wrap {
     width: 100%; aspect-ratio: 1 / 1; position: relative;
     border-radius: 6px; overflow: hidden; box-shadow: 0 6px 20px rgba(0,0,0,0.5);
@@ -669,7 +669,8 @@ function setThinkingArrows(cands, info){
   if(info && info.depth){
     const label = moveLabel(info.best || (thinkingArrows[0] && thinkingArrows[0].m));
     const prog = info.done != null ? ' (' + info.done + '/' + info.total + ')' : '';
-    thinkingEl.textContent = 'CPU d' + info.depth + prog + ' - ' + label;
+    const stats = info.ms != null ? ' · ' + info.ms + 'ms · ' + info.nodes + 'n' : '';
+    thinkingEl.textContent = 'CPU d' + info.depth + prog + ' - ' + label + stats;
   }
   render(); // render highlight kotak + panah di papan
 }
@@ -1104,7 +1105,7 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress, token){
       if(onProgress && (performance.now()-lastYield > 120 || i===ordered.length-1)){
         const cands = rootScores.slice().sort((a,b)=> cpuSide==='w' ? b.val-a.val : a.val-b.val).slice(0,3);
         if(!cands.some(c=>sameMove(c.m, bestM||m))) cands.unshift({m:bestM||m, val:bestVal});
-        onProgress({cands:cands.slice(0,3), depth, best:bestM||m, done:i+1, total:ordered.length, incomplete:true});
+        onProgress({cands:cands.slice(0,3), depth, best:bestM||m, done:i+1, total:ordered.length, ms:Math.round(performance.now()-start), nodes:searchNodes, incomplete:true});
         await new Promise(r=>setTimeout(r,0));
         if(token !== undefined && token !== gameToken) return null;
         lastYield = performance.now();
@@ -1118,7 +1119,7 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress, token){
     prevBest = best; prevVal = bestVal;
     if(onProgress){
       const cands = rootScores.slice().sort((a,b)=> cpuSide==='w' ? b.val-a.val : a.val-b.val).slice(0,3);
-      onProgress({cands, depth, best, done:ordered.length, total:ordered.length, incomplete:false});
+      onProgress({cands, depth, best, done:ordered.length, total:ordered.length, ms:Math.round(performance.now()-start), nodes:searchNodes, incomplete:false});
       await new Promise(r=>setTimeout(r,0));
       if(token !== undefined && token !== gameToken) return null;
       lastYield = performance.now();

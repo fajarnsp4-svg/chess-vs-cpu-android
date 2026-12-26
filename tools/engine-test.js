@@ -97,7 +97,7 @@ await pickCpuMoveIterative(4, 300, info=>{
 });
 if(!events.some(e=>e.cands && e.cands.length)) throw new Error('progress callback missing candidate arrows');
 if(!events.some(e=>e.depth && e.best)) throw new Error('progress callback missing depth/best');
-if(!/^CPU d[0-9]+ [(][0-9]+[/][0-9]+[)] - [a-h][1-8][a-h][1-8]/.test(thinkingEl.textContent)) throw new Error('thinking status text missing: '+thinkingEl.textContent);
+if(!/^CPU d[0-9]+ [(][0-9]+[/][0-9]+[)] - [a-h][1-8][a-h][1-8] · [0-9]+ms · [0-9]+n/.test(thinkingEl.textContent)) throw new Error('thinking status text missing: '+thinkingEl.textContent);
 console.log('arrow progress events:', events.length, '| status:', thinkingEl.textContent);
 
 // move list display (regression)

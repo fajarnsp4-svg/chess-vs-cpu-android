@@ -8,7 +8,7 @@ Game catur sederhana lawan CPU untuk Android. Dibungkus sebagai aplikasi WebView
 - Mesin catur minimax + alpha-beta + PVS + transposition table + killer/history + null-move + quiescence, iterative deepening
 - Evaluasi strategi berbasis fase (pembukaan/middle/endgame): pawn shield & file terbuka di sekitar raja, pusat, pion tersambung/terisolasi/ganda, pion lewat (skala endgame), benteng di file terbuka & baris ke-7, bishop pair; ditambah early-exit saat evaluasi stabil
 - Budget waktu adaptif (maks 30 detik): pembukaan & langkah terpaksa cepat, middlegame kompleks / posisi tajam lebih lama, endgame menyesuaikan perlombaan pion
-- Visualisasi proses mikir: panah kandidat langsung di papan (hijau = terbaik sementara, kuning = 2 alternatif) + ringkasan singkat `CPU dN - langkah` di sebelah kanan status, tanpa panel angka/node/ms
+- Visualisasi proses mikir: panah kandidat langsung di papan (hijau = terbaik sementara, kuning = 2 alternatif) + status `CPU dN (done/total) - langkah · ms · node` di sebelah kanan status
 - Daftar langkah (notasi SAN), Undo, highlight langkah terakhir, deteksi skak/skakmat/remis
 - Promosi pion (pilih menteri/benteng/gajah/kuda)
 - Efek suara offline (klip WAV tertanam, diputar via HTML5 Audio: klik langkah, tangkap, rokade, skak, akhir partai) + tombol mute di judul
