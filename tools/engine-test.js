@@ -91,9 +91,14 @@ if(mateMove.from.r!==7 || mateMove.from.c!==4 || mateMove.to.r!==0 || mateMove.t
 const events = [];
 board = initialBoard(); turn='b'; cpuSide='b';
 castling={wK:true,wQ:true,bK:true,bQ:true}; ep=null; halfmove=0; fullmove=1;
-await pickCpuMoveIterative(4, 300, info=>events.push(info));
+await pickCpuMoveIterative(4, 300, info=>{
+  events.push(info);
+  setThinkingArrows(info.cands, info);
+});
 if(!events.some(e=>e.cands && e.cands.length)) throw new Error('progress callback missing candidate arrows');
-console.log('arrow progress events:', events.length);
+if(!events.some(e=>e.depth && e.best)) throw new Error('progress callback missing depth/best');
+if(!/^CPU d[0-9]+ - [a-h][1-8][a-h][1-8]/.test(thinkingEl.textContent)) throw new Error('thinking status text missing: '+thinkingEl.textContent);
+console.log('arrow progress events:', events.length, '| status:', thinkingEl.textContent);
 
 // move list display (regression)
 board = initialBoard(); turn='w'; cpuSide='b';

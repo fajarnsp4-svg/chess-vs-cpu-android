@@ -32,6 +32,7 @@
     gap: 8px; font-size: 14px; min-height: 44px;
   }
   #status { font-weight: 600; line-height: 1.3; }
+  #thinking { color: #ffd54f; font-size: 12px; white-space: nowrap; }
   .board-wrap {
     width: 100%; aspect-ratio: 1 / 1; position: relative;
     border-radius: 6px; overflow: hidden; box-shadow: 0 6px 20px rgba(0,0,0,0.5);
@@ -115,6 +116,7 @@
 
   <div class="status-bar">
     <div id="status">Giliran kamu (Putih)</div>
+    <div id="thinking"></div>
   </div>
 
   <div class="board-wrap">
@@ -580,6 +582,7 @@ function evaluate(b){
 /* ===== UI ===== */
 const boardEl = document.getElementById('board');
 const statusEl = document.getElementById('status');
+const thinkingEl = document.getElementById('thinking');
 const movesEl = document.getElementById('moves');
 const arrowLayer = document.getElementById('arrowLayer');
 let thinkingArrows = []; // [{m, val}] kandidat yang sedang dipertimbangkan CPU
@@ -613,12 +616,20 @@ function drawThinkingArrows(){
     }));
   });
 }
-function setThinkingArrows(cands){
+function moveLabel(m){
+  return m ? (squareName(m.from.r,m.from.c) + squareName(m.to.r,m.to.c) + (m.promo?'='+m.promo.toUpperCase():'')) : '-';
+}
+function setThinkingArrows(cands, info){
   thinkingArrows = cands || [];
+  if(info && info.depth){
+    const label = moveLabel(info.best || (thinkingArrows[0] && thinkingArrows[0].m));
+    thinkingEl.textContent = 'CPU d' + info.depth + ' - ' + label + (info.incomplete ? ' ...' : '');
+  }
   render(); // render highlight kotak + panah di papan
 }
 function clearThinking(){
   thinkingArrows = [];
+  thinkingEl.textContent = '';
   drawThinkingArrows();
   // hapus highlight kotak dari render terakhir
   for(const sq of boardEl.querySelectorAll('.thinking-from,.thinking-to')) sq.classList.remove('thinking-from','thinking-to');
@@ -1041,7 +1052,7 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress, token){
       if(onProgress && (performance.now()-lastYield > 120 || i===ordered.length-1)){
         const cands = rootScores.slice().sort((a,b)=> cpuSide==='w' ? b.val-a.val : a.val-b.val).slice(0,3);
         if(!cands.some(c=>sameMove(c.m, bestM||m))) cands.unshift({m:bestM||m, val:bestVal});
-        onProgress({cands:cands.slice(0,3)});
+        onProgress({cands:cands.slice(0,3), depth, best:bestM||m, incomplete:true});
         await new Promise(r=>setTimeout(r,0));
         if(token !== undefined && token !== gameToken) return null;
         lastYield = performance.now();
@@ -1055,7 +1066,7 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress, token){
     prevBest = best; prevVal = bestVal;
     if(onProgress){
       const cands = rootScores.slice().sort((a,b)=> cpuSide==='w' ? b.val-a.val : a.val-b.val).slice(0,3);
-      onProgress({cands});
+      onProgress({cands, depth, best, incomplete:false});
       await new Promise(r=>setTimeout(r,0));
       if(token !== undefined && token !== gameToken) return null;
       lastYield = performance.now();
@@ -1117,11 +1128,12 @@ async function cpuMove(token){
   clearThinking();
   await new Promise(r=>setTimeout(r,20));
   if(myToken !== gameToken) return;
+  thinkingEl.textContent = 'CPU mikir...';
 
   const plan = adaptiveSearchPlan(board, {castling,ep,halfmove,fullmove}, cpuSide);
   const move = await pickCpuMoveIterative(plan.maxDepth, plan.timeMs, info=>{
     if(myToken !== gameToken) return;
-    setThinkingArrows(info.cands);
+    setThinkingArrows(info.cands, info);
   }, myToken);
   if(myToken !== gameToken) return;
   if(!move){
