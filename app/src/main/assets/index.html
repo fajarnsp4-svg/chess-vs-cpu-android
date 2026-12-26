@@ -405,13 +405,14 @@ function sfPlan(){
   }
   const ph = Math.min(1, phase/24); // 0 = endgame, 1 = pembukaan
   const checked = inCheck(board, turn);
-  let max = Math.round(16 + 4*ph + (ph<0.35 ? 2 : 0) + (checked?1:0) + Math.min(2, Math.floor(captures/4)));
-  if(legal.length <= 2) max = 20;   // langkah terpaksa: murah, dalami
-  max = Math.max(16, Math.min(26, max));
-  // Target efisiensi (bukan batas keras): setelah ini, stop bila evaluasi tak lagi membaik.
-  // Posisi tajam tetap boleh sampai plafon aman 60 detik.
-  const softMs = Math.round(2200 + 4200*ph + (checked?1200:0) + Math.min(2200, captures*220));
-  return {minDepth: Math.max(12, max - 4), maxDepth: max, softMs};
+  let max = Math.round(24 + 4*ph + (checked?1:0) + Math.min(2, Math.floor(captures/4)));
+  if(legal.length <= 2) max = 26;   // langkah terpaksa: murah, dalami
+  max = Math.max(22, Math.min(30, max));
+  // Waktu berpikir minimum + target efisiensi (bukan batas keras); posisi tajam
+  // boleh terus mendalam hingga plafon aman 60 detik.
+  const minThinkMs = Math.round(3000 + 1500*ph);
+  const softMs = Math.round(6000 + 5000*ph + (checked?1500:0) + Math.min(2500, captures*250));
+  return {minDepth: Math.max(18, max - 5), maxDepth: max, minThinkMs, softMs};
 }
 
 async function cpuMove(token){
@@ -444,7 +445,12 @@ async function cpuMove(token){
   });
   if(myToken !== gameToken || !res) return;
   const m = uciToMove(res.uci);
-  if(!m){ clearThinking(); updateStatus(); return; }
+  if(!m){
+    clearThinking();
+    thinkingEl.textContent = '';
+    statusEl.textContent = 'Langkah Stockfish tak valid: ' + res.uci;
+    return;
+  }
   lastSearchInfo = 'd' + res.depth + ' · ' + res.nodes + 'n';
   const top = res.info && res.info[1];
   if(top) lastSearchVal = top.scoreMate !== undefined ? top.scoreMate : (top.score || 0);

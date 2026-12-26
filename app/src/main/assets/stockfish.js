@@ -112,10 +112,12 @@
 
   window.uciToMove = function (uci) {
     if (!uci || typeof legalMoves !== 'function') return null;
-    const target = String(uci).toLowerCase();
+    // UCI promosi = "f2f1q", sedangkan moveLabel() = "f2f1=Q" → buang '='
+    const target = String(uci).toLowerCase().replace('=', '').replace(/^0000$/, '');
+    if (!target) return null;
     const moves = legalMoves(board, turn, { castling: castling, ep: ep, halfmove: halfmove, fullmove: fullmove });
     for (const m of moves) {
-      if (typeof moveLabel === 'function' && moveLabel(m).toLowerCase() === target) return m;
+      if (typeof moveLabel === 'function' && moveLabel(m).toLowerCase().replace('=', '') === target) return m;
     }
     return null;
   };
@@ -186,22 +188,25 @@
         sf.lastInfoAt = now();
         if (p.onInfo) p.onInfo({ depth: sf.bestDepth, nodes: entry.nodes, score: scoreCp(entry) });
       }
-      // Early-stop dinamis: hentikan pencarian bila evaluasi sudah stabil, bukan berdasarkan
-      // batas waktu tetap. Posisi tajam terus mendalam hingga plafon aman 60 detik.
+      // Early-stop dinamis: tidak boleh berhenti sebelum kedalaman & waktu minimum tercapai.
+      // Setelah itu, stop bila evaluasi benar-benar stabil; posisi tajam terus mendalam
+      // hingga plafon aman 60 detik.
       const plan = p.plan || {};
-      const minD = plan.minDepth || 14;
+      const minD = plan.minDepth || 18;
+      const minThinkMs = plan.minThinkMs || 3000;
+      const softMs = plan.softMs || 8000;
       if (!p.stopSent && d >= minD && d < plan.maxDepth && entry.score !== undefined) {
+        const elapsed = now() - p.t0;
+        if (elapsed < minThinkMs) return;
         p.recent.push({ depth: d, uci: entry.uci, score: entry.score });
         if (p.recent.length > 4) p.recent.shift();
         const r = p.recent;
-        const last2 = r.length >= 2 && r[r.length - 1].uci === r[r.length - 2].uci
-          && Math.abs(r[r.length - 1].score - r[r.length - 2].score) <= 10;
         const spread = Math.max(...r.map(x => x.score)) - Math.min(...r.map(x => x.score));
-        const elapsed = now() - p.t0;
-        const softMs = plan.softMs || 5000;
-        const stable = (r.length >= 3 && r.every(x => x.uci === r[0].uci) && spread <= 10)
+        const last2 = r.length >= 2 && r[r.length - 1].uci === r[r.length - 2].uci
+          && Math.abs(r[r.length - 1].score - r[r.length - 2].score) <= 8;
+        const stable = (r.length >= 3 && r.every(x => x.uci === r[0].uci) && spread <= 6)
           || (elapsed >= softMs && last2)
-          || (r.length >= 3 && elapsed >= softMs && spread <= 15);
+          || (r.length >= 3 && elapsed >= softMs && spread <= 12);
         if (stable) {
           p.stopSent = true;
           send('stop');

@@ -43,7 +43,8 @@ ctx.stockfishBridge = {
       const maxD = parseInt(cmd.split(' ')[2], 10);
       const best = vm.runInContext(`(()=>{
         const all = legalMoves(board, turn, {castling,ep,halfmove,fullmove});
-        return moveLabel(all[0]).toLowerCase();
+        const promo = all.find(m => m.promo === 'q') || all[0];
+        return moveLabel(promo).toLowerCase().replace('=', ''); // format UCI: f7f8q
       })()`, ctx);
       for (let d = 1; d <= maxD; d++) {
         ctx.window.stockfishLine('info depth ' + d + ' score cp 25 nodes ' + (d * 100) + ' pv ' + best);
@@ -96,7 +97,8 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   if (fen0 !== 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1') throw new Error('FEN awal salah: ' + fen0);
   const mapped = ev(`(()=>{
     for(const m of legalMoves(board,turn,{castling,ep,halfmove,fullmove})){
-      if(!uciToMove(moveLabel(m).toLowerCase())) return moveLabel(m);
+      const uci = moveLabel(m).toLowerCase().replace('=', '');
+      if(!uciToMove(uci)) return uci;
     }
     return null;
   })()`);
@@ -112,6 +114,20 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   await ev('cpuMove(gameToken)');
   if (ev('moveList.length') !== 1) throw new Error('cpuMove gagal');
   console.log('Stockfish UCI cpuMove:', ev('moveList'), '|', els.thinking.textContent, '|', lastFen);
+
+  // Regresi promosi: UCI "f7f8q" vs moveLabel "f7f8=Q"
+  const promoBoard = Array.from({length:8}, () => Array(8).fill(null));
+  promoBoard[0][7] = 'bK'; // h8
+  promoBoard[4][4] = 'wK'; // e5
+  promoBoard[1][5] = 'wP'; // f7
+  ev(`board = ${JSON.stringify(promoBoard)}; turn='w';
+      castling={wK:false,wQ:false,bK:false,bQ:false}; ep=null; halfmove=0; fullmove=60;
+      moveHistory=[]; moveList=[]; gameOver=false; playerSide='b'; cpuSide='w';`);
+  if (ev("uciToMove('f7f8q').promo") !== 'q') throw new Error('uciToMove promosi gagal');
+  await ev('cpuMove(gameToken)');
+  const afterPromo = ev("board[0][5]"); // f8 = queen putih
+  if (afterPromo !== 'wQ') throw new Error('cpuMove promosi gagal: ' + afterPromo);
+  console.log('Promosi UCI OK:', ev('moveList'), '|', els.thinking.textContent);
 
   console.log('SEMUA TEST LULUS');
 })().catch(e => { console.error(e); process.exit(1); });
