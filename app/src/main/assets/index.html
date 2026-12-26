@@ -72,14 +72,15 @@
   .piece.w { filter: drop-shadow(0 2px 1px rgba(0,0,0,0.5)); }
   .piece.b { filter: drop-shadow(0 2px 1px rgba(0,0,0,0.32)); }
   .captured {
-    margin: 0 6px; min-height: 22px; display: flex; flex-wrap: wrap;
+    margin: 0 6px; min-height: 24px; padding: 2px 6px; display: flex; flex-wrap: wrap;
     align-items: center; gap: 1px; line-height: 1;
+    background: #e9d7b7; border-radius: 6px;
   }
   #capTop { margin-bottom: 4px; }
   #capBottom { margin-top: 4px; }
-  .cap-label { font-size: 10px; color: var(--muted); margin-right: 6px; white-space: nowrap; }
+  .cap-label { font-size: 10px; color: #3b3b3b; margin-right: 6px; white-space: nowrap; font-weight: 600; }
   .cap-piece { width: 18px; height: 18px; flex: 0 0 auto; }
-  .cap-empty { font-size: 11px; color: var(--muted); }
+  .cap-empty { font-size: 11px; color: #6b5b47; }
   .coords { position: absolute; font-size: 10px; font-weight: 700; opacity: 0.7; pointer-events: none; }
   .coords.file { bottom: 2px; right: 3px; }
   .coords.rank { top: 2px; left: 3px; }
@@ -477,7 +478,7 @@ function updateStatus(){
 
 /* ===== Stockfish 19 Full (native UCI, satu-satunya mesin CPU) ===== */
 // Kedalaman adaptif tanpa movetime: stop hanya bila >=3 kedalaman konsisten (spread <=4 cp),
-// dengan plafon keras 20 dtk (waktu pemain dipakai lewat pondering).
+// dengan plafon keras 10 dtk (waktu pemain dipakai lewat pondering hingga 60 dtk).
 function sfPlan(){
   const st = {castling,ep,halfmove,fullmove};
   const legal = legalMoves(board, turn, st);
@@ -503,15 +504,15 @@ function sfPlan(){
   let max = Math.round(26 + 4*ph + (checked?1:0) + Math.min(2, Math.floor(captures/4)));
   if(legal.length <= 2) max = 30;   // langkah terpaksa: murah, dalami
   max = Math.max(24, Math.min(34, max));
-  const minThinkMs = Math.round(4200 + 1800*ph);
-  const softMs = Math.round(9000 + 6500*ph + (checked?2000:0) + Math.min(3000, captures*300));
+  const minThinkMs = Math.round(2200 + 1000*ph);
+  const softMs = Math.min(8500, Math.round(5000 + 2000*ph + (checked?500:0) + Math.min(1500, captures*150)));
   return {
     minDepth: Math.max(20, max - 3), maxDepth: max,
-    minThinkMs, softMs, maxThinkMs: 20000, ponderThinkMs: 60000
+    minThinkMs, softMs, maxThinkMs: 10000, ponderThinkMs: 60000
   };
 }
 
-/* ===== Pondering: memakai waktu pemain (maks 60 dtk) tanpa menaikkan plafon mikir 20 dtk ===== */
+/* ===== Pondering: memakai waktu pemain (maks 60 dtk) tanpa menaikkan plafon mikir 10 dtk ===== */
 let ponderEnabled = true;
 try{ ponderEnabled = localStorage.getItem('caturPonder') !== '0'; }catch(e){}
 let ponderHit = null;        // {token, promise} bila langkah pemain cocok dengan prediksi

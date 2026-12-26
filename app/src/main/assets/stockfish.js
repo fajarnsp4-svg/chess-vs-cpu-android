@@ -2,7 +2,7 @@
  * Engine process dijalankan MainActivity dari nativeLibraryDir/libstockfish.so.
  * Baris UCI masuk lewat window.stockfishLine(line); perintah keluar lewat stockfishBridge.uci().
  * Pencarian dinamis: go depth <kedalaman adaptif>, berhenti lebih awal bila evaluasi stabil,
- * dengan plafon keras 20 detik. Saat giliran pemain, 'go ponder' memakai waktu pemain
+ * dengan plafon keras 10 detik. Saat giliran pemain, 'go ponder' memakai waktu pemain
  * hingga 60 detik untuk mencari balasan yang diprediksi; bila langkah cocok (ponderhit),
  * hash, kedalaman, kandidat & evaluasi ponder langsung dipakai melanjutkan pencarian CPU.
  *
@@ -14,7 +14,7 @@
 (function () {
   if (typeof window === 'undefined') return;
 
-  const MAX_THINK_MS = 20000;     // plafon keras mikir (including setelah ponderhit): 20 detik
+  const MAX_THINK_MS = 10000;     // plafon keras mikir (termasuk setelah ponderhit): 10 detik
   const MAX_PONDER_MS = 60000;    // plafon keras pondering di waktu pemain: 60 detik
   const DEFAULT_THREADS = 8;      // Mi 17: 8 core (2 prime + 6 mid)
   const DEFAULT_HASH = 512;       // MB, aman dengan RAM > 4 GB
@@ -136,7 +136,7 @@
     send(p.ponder ? 'go ponder' : 'go depth ' + (plan.maxDepth || 28));
   }
 
-  // plan: { minDepth, maxDepth, minThinkMs, softMs } — tanpa movetime; plafon keras 20 dtk
+  // plan: { minDepth, maxDepth, minThinkMs, softMs } — tanpa movetime; plafon keras 10 dtk
   window.sfSearch = function (fen, plan, onInfo, onProgress) {
     const prev = sf.pending;
     if (prev) window.sfCancel();

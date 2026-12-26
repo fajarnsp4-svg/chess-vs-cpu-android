@@ -131,14 +131,16 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
       throw new Error('SVG bidak invalid: ' + c + p);
     }
     if (c === 'w' && !svg.includes('fill="#fff"')) throw new Error('Bidak putih tanpa isi putih: ' + p);
-    if (c === 'b' && (svg.includes('fill="#fff"') || svg.includes('#000'))) {
-      throw new Error('Bidak hitam belum diredupkan jadi abu: ' + p);
+    if (c === 'b' && (svg.includes('fill="#fff"') || svg.includes('#000') ||
+        !svg.includes('<svg fill="#4a4a4a"'))) {
+      throw new Error('Bidak hitam belum seluruhnya abu (termasuk pion/benteng): ' + p);
     }
   }
-  if (!html.includes('pieces/\' + p + \'.svg') || !html.includes('drop-shadow(')) {
-    throw new Error('index.html belum memakai SVG bidak / efek timbul');
+  if (!html.includes('pieces/\' + p + \'.svg') || !html.includes('drop-shadow(') ||
+      !html.includes('background: #e9d7b7;')) {
+    throw new Error('index.html belum memakai SVG bidak / efek timbul / latar baris dimakan terang');
   }
-  console.log('Bidak klasik SVG (putih bertepi hitam, hitam abu, timbul) OK');
+  console.log('Bidak klasik SVG (putih bertepi hitam, hitam abu penuh, timbul, baris dimakan terang) OK');
 
   // FEN & pemetaan UCI
   ev(`board = initialBoard(); turn='w'; castling={wK:true,wQ:true,bK:true,bQ:true}; ep=null; halfmove=0; fullmove=1;`);
@@ -267,7 +269,7 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   await pendingStatus;
   console.log('sfStatus transisi OK:', JSON.stringify(stIdle));
 
-  // Pembukaan: 10 langkah pertama pencarian ringan & cepat, plafon keras 20 dtk / ponder 60 dtk
+  // Pembukaan: 10 langkah pertama pencarian ringan & cepat, plafon keras 10 dtk / ponder 60 dtk
   ev(`resetGame(); playerSide='w'; cpuSide='b';`);
   const openPlan = ev('sfPlan()');
   if (!openPlan.opening || openPlan.maxDepth > 20 || openPlan.maxThinkMs > 5000 ||
@@ -278,11 +280,12 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   if (!ev('sfPlan().opening')) throw new Error('Pembukaan harus berlaku sampai 10 langkah');
   console.log('sfPlan pembukaan OK:', JSON.stringify(openPlan));
 
-  // Setelah 10 langkah: kedalaman tinggi + mikir 20 dtk, pondering 60 dtk (tanpa opsi 120 dtk)
+  // Setelah 10 langkah: kedalaman tinggi + mikir 10 dtk, pondering 60 dtk (tanpa opsi 120 dtk)
   ev(`moveHistory = new Array(10).fill(null);`);
   const plan = ev('sfPlan()');
   if (plan.opening || plan.minDepth < 20 || plan.maxDepth < 24 ||
-      plan.maxThinkMs !== 20000 || plan.ponderThinkMs !== 60000) {
+      plan.maxThinkMs !== 10000 || plan.ponderThinkMs !== 60000 ||
+      plan.softMs > 10000 || plan.minThinkMs > plan.softMs) {
     throw new Error('sfPlan tidak memenuhi target akurasi / plafon: ' + JSON.stringify(plan));
   }
   if (html.includes('maxAccBtn') || ev('typeof maxAccuracyMode') !== 'undefined') {
@@ -321,14 +324,14 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   ctx.stockfishBridge.uci = origUci;
   console.log('sfAnalyze OK: depth', aRes.depth, '| multipv', Object.keys(aRes.info).length, '| MultiPV 1 dipulihkan');
 
-  // Plafon keras 20 dtk untuk mikir & analisa; pondering boleh sampai 60 dtk
+  // Plafon keras 10 dtk untuk mikir & analisa; pondering boleh sampai 60 dtk
   const timeouts = [];
   const realSetTimeout = ctx.setTimeout;
   ctx.setTimeout = (fn, ms) => { timeouts.push(ms); return realSetTimeout(fn, ms); };
   await ev(`sfAnalyze('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',16,8)`);
-  if (!timeouts.includes(20000) || timeouts.some(ms => ms > 20000)) {
+  if (!timeouts.includes(10000) || timeouts.some(ms => ms > 10000)) {
     ctx.setTimeout = realSetTimeout;
-    throw new Error('Plafon mikir/analisa melanggar 20 dtk: ' + JSON.stringify(timeouts));
+    throw new Error('Plafon mikir/analisa melanggar 10 dtk: ' + JSON.stringify(timeouts));
   }
   timeouts.length = 0;
   const pCap = ev(`sfPonder('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1', {maxThinkMs:60000, maxDepth:34}, 'c7c5')`);
@@ -341,7 +344,7 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   ctx.window.stockfishLine('bestmove c7c5');
   await pCap;
   ctx.setTimeout = realSetTimeout;
-  console.log('Plafon mikir 20 dtk / ponder 60 dtk OK');
+  console.log('Plafon mikir 10 dtk / ponder 60 dtk OK');
 
   // Posisi partai berjalan tersimpan & dipulihkan setelah app dihentikan/dibuka ulang
   ev(`resetGame(); saveLive(); board[6][4]=null;`);
@@ -369,7 +372,7 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   }
   let hitResolved = false;
   ponderProm.then(() => { hitResolved = true; });
-  const hitPlan = Object.assign(ev('sfPlan()'), { maxThinkMs: 20000 });
+  const hitPlan = Object.assign(ev('sfPlan()'), { maxThinkMs: 10000 });
   const hitRes = await ev(`sfPonderHit(${JSON.stringify(hitPlan)}, null, null, '${ponderFen}')`);
   await new Promise(r => setImmediate(r));
   if (!hitResolved || !hitRes || hitRes.fen !== ponderFen || hitRes.depth < 30) {
