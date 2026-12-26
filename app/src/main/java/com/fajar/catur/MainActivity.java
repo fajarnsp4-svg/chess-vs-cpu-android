@@ -172,12 +172,14 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
-        // Hentikan pencarian Stockfish sebelum masuk background agar Android tidak
+        // Hentikan pencarian Stockfish SEGERA saat masuk background agar Android tidak
         // membunuh child process CPU-tinggi (phantom process killer) beserta app ini.
+        // 'stop' dikirim langsung dari Java; JS onAppPause menandai promise dibatalkan
+        // sehingga hasil basi tidak dipakai dan pencarian dilanjutkan saat app kembali.
+        sendStockfish("stop");
         if (webView != null) {
             webView.evaluateJavascript(
                     "if(typeof window.onAppPause==='function') window.onAppPause();", null);
-            webView.onPause();
         }
         super.onPause();
     }
@@ -186,7 +188,6 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         if (webView != null) {
-            webView.onResume();
             webView.evaluateJavascript(
                     "if(typeof window.onAppResume==='function') window.onAppResume();", null);
         }
