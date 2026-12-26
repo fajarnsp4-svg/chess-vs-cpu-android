@@ -59,7 +59,7 @@ if(kp1!==48 || kp2!==2039) throw new Error('kiwipete perft mismatch');
 // search smoke test: level up to 10, short budget
 for(const lvl of [5, 7, 10]){
   const t0 = performance.now();
-  const m = pickCpuMoveIterative(lvl, 600);
+  const m = await pickCpuMoveIterative(lvl, 600);
   const ms = legalMoves(board, cpuSide, {castling:{...castling}, ep:ep?{...ep}:null, halfmove, fullmove});
   if(!m) throw new Error('no move at level '+lvl);
   if(!ms.some(x=>sameMove(x,m))) throw new Error('illegal move at level '+lvl);
@@ -80,10 +80,19 @@ board = [
   [null,null,null,null,'wR',null,'wK',null]
 ];
 turn='w'; cpuSide='w'; castling={wK:false,wQ:false,bK:false,bQ:false}; ep=null; halfmove=0; fullmove=1;
-const mateMove = pickCpuMoveIterative(3, 1000);
+const mateMove = await pickCpuMoveIterative(3, 1000);
 console.log('mate-in-1 ->', squareName(mateMove.from.r,mateMove.from.c)+squareName(mateMove.to.r,mateMove.to.c), lastSearchInfo);
 if(mateMove.from.r!==7 || mateMove.from.c!==4 || mateMove.to.r!==0 || mateMove.to.c!==4) throw new Error('missed mate in 1');
 
+// progress callback test
+const events = [];
+board = initialBoard(); turn='b'; cpuSide='b';
+castling={wK:true,wQ:true,bK:true,bQ:true}; ep=null; halfmove=0; fullmove=1;
+await pickCpuMoveIterative(4, 300, info=>events.push(info.type));
+if(!events.includes('depth') || !events.includes('root')) throw new Error('progress callback missing events');
+console.log('progress events:', events.length);
+
 console.log('ENGINE TEST OK');
 `;
-vm.runInContext(check, ctx, { filename: 'engine-test.js' });
+vm.runInContext('(async function(){\n' + check + '\n})()', ctx, { filename: 'engine-test.js' })
+  .catch(e => { console.error(e); process.exit(1); });

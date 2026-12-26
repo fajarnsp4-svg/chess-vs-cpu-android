@@ -100,6 +100,10 @@
     width: 56px; height: 56px; font-size: 34px; padding: 0; background: #444;
     border-radius: 10px; border: 2px solid #666;
   }
+  #cpuLog {
+    font-size: 11px; color: #c8c8c8; font-family: ui-monospace, Menlo, Consolas, monospace;
+    max-height: 130px; overflow-y: auto; line-height: 1.5; white-space: pre-wrap;
+  }
   .footer { margin-top: 10px; font-size: 11px; color: #777; text-align: center; }
 </style>
 </head>
@@ -153,6 +157,10 @@
   <div class="moves-panel">
     <div class="title">Langkah</div>
     <div id="moves">-</div>
+  </div>
+  <div class="moves-panel">
+    <div class="title">Log proses CPU</div>
+    <div id="cpuLog">Belum ada langkah CPU.</div>
   </div>
   <div class="footer">Mesin catur sederhana (minimax + alpha-beta). Offline.</div>
 </div>
@@ -651,6 +659,14 @@ const boardEl = document.getElementById('board');
 const statusEl = document.getElementById('status');
 const thinkingEl = document.getElementById('thinking');
 const movesEl = document.getElementById('moves');
+const cpuLogEl = document.getElementById('cpuLog');
+function logCpu(msg){
+  const lines = cpuLogEl.textContent.split('\n').filter(Boolean);
+  lines.push(msg);
+  while(lines.length > 40) lines.shift();
+  cpuLogEl.textContent = lines.join('\n');
+  cpuLogEl.scrollTop = cpuLogEl.scrollHeight;
+}
 
 function render(){
   boardEl.innerHTML='';
@@ -1025,17 +1041,19 @@ function minimaxTimed(b, state, depth, alpha, beta, color, ply, maxPly, allowNul
   return best;
 }
 
-function pickCpuMoveIterative(maxDepth, timeMs){
+async function pickCpuMoveIterative(maxDepth, timeMs, onProgress){
   const state0 = {castling:{...castling}, ep: ep?{...ep}:null, halfmove, fullmove};
   let moves = legalMoves(board, cpuSide, state0);
   if(moves.length===0) return null;
   TT.clear();
   killers.length = 0;
   historyTbl[0].fill(0); historyTbl[1].fill(0);
-  searchDeadline = performance.now() + timeMs;
+  const start = performance.now();
+  searchDeadline = start + timeMs;
   searchNodes = 0;
   let best = orderMovesFast(moves, board, null, 0, cpuSide)[0].m;
   let completedDepth = 0;
+  let lastYield = start;
 
   for(let depth=1; depth<=maxDepth; depth++){
     let alpha = -Infinity, beta = Infinity;
@@ -1043,7 +1061,8 @@ function pickCpuMoveIterative(maxDepth, timeMs){
     let bestM = null;
     const ordered = orderMovesFast(moves, board, best, 0, cpuSide);
     let completed = true;
-    for(const {m} of ordered){
+    for(let i=0; i<ordered.length; i++){
+      const m = ordered[i].m;
       const res = makeMoveOn(board,m,state0);
       const nextColor = cpuSide==='w'?'b':'w';
       let val;
@@ -1068,10 +1087,21 @@ function pickCpuMoveIterative(maxDepth, timeMs){
         if(val<bestVal){ bestVal=val; bestM=m; }
         if(val<beta) beta=val;
       }
+      // Yield so the UI can repaint the live thinking log
+      if(onProgress && (performance.now()-lastYield > 120 || i===ordered.length-1)){
+        onProgress({type:'root', depth, done:i+1, total:ordered.length, best:bestM||m, nodes:searchNodes, ms:Math.round(performance.now()-start)});
+        await new Promise(r=>setTimeout(r,0));
+        lastYield = performance.now();
+      }
     }
     if(!completed) break;
     if(bestM) best = bestM;
     completedDepth = depth;
+    if(onProgress){
+      onProgress({type:'depth', depth, best, score:bestVal, nodes:searchNodes, ms:Math.round(performance.now()-start)});
+      await new Promise(r=>setTimeout(r,0));
+      lastYield = performance.now();
+    }
     if(isFinite(bestVal) && Math.abs(bestVal) > 90000) break; // mate found
     if(performance.now() >= searchDeadline) break;
   }
@@ -1079,34 +1109,52 @@ function pickCpuMoveIterative(maxDepth, timeMs){
   return best;
 }
 
-function cpuMove(){
+function moveLabel(m){
+  return m ? (squareName(m.from.r,m.from.c) + squareName(m.to.r,m.to.c) + (m.promo?'='+m.promo.toUpperCase():'')) : '-';
+}
+
+async function cpuMove(){
   if(gameOver || turn!==cpuSide) return;
   const level = parseInt(document.getElementById('level').value,10);
+  cpuLogEl.textContent = '';
   thinkingEl.textContent = 'CPU mikir...';
-  setTimeout(()=>{
-    const t0 = performance.now();
-    // Optimized search: much faster per node, so higher depth with shorter budget.
-    // Level 4..10: depth 4..10, time budgets 0.6s .. 8s.
-    const cfg = {
-      4:  [4, 600],
-      5:  [5, 900],
-      6:  [6, 1300],
-      7:  [7, 2000],
-      8:  [8, 3000],
-      9:  [9, 4500],
-      10: [10, 7000]
-    }[level] || [4, 600];
-    let move = (level >= 4) ? pickCpuMoveIterative(cfg[0], cfg[1]) : pickCpuMove(level);
-    const dt = Math.round(performance.now()-t0);
-    if(!move){
-      thinkingEl.textContent=''; updateStatus(); return;
-    }
-    moveHistory.push(cloneState());
-    applyMove(move);
-    thinkingEl.textContent = level >= 4 ? ('CPU ' + lastSearchInfo + ' · ' + dt + 'ms') : ('CPU ('+dt+' ms)');
-    render();
-    updateStatus();
-  }, 20);
+  await new Promise(r=>setTimeout(r,20));
+  const t0 = performance.now();
+  const cfg = {
+    4:  [4, 600],
+    5:  [5, 900],
+    6:  [6, 1300],
+    7:  [7, 2000],
+    8:  [8, 3000],
+    9:  [9, 4500],
+    10: [10, 7000]
+  }[level] || [4, 600];
+
+  let move = null;
+  if(level >= 4){
+    move = await pickCpuMoveIterative(cfg[0], cfg[1], info=>{
+      const label = moveLabel(info.best);
+      if(info.type === 'depth'){
+        logCpu('d' + info.depth + ' · ' + info.nodes + 'n · ' + info.ms + 'ms · terbaik ' + label + ' (' + info.score + ')');
+        thinkingEl.textContent = 'CPU d' + info.depth + ' · ' + info.ms + 'ms';
+      } else {
+        thinkingEl.textContent = 'CPU d' + info.depth + ' (' + info.done + '/' + info.total + ') · ' + label + ' · ' + info.ms + 'ms';
+      }
+    });
+  } else {
+    move = pickCpuMove(level);
+    logCpu('Level ' + level + ' · pilih ' + moveLabel(move));
+  }
+  const dt = Math.round(performance.now()-t0);
+  if(!move){
+    thinkingEl.textContent=''; updateStatus(); return;
+  }
+  logCpu('SELESAI: ' + lastSearchInfo + ' · ' + dt + 'ms → ' + moveLabel(move));
+  moveHistory.push(cloneState());
+  applyMove(move);
+  thinkingEl.textContent = level >= 4 ? ('CPU ' + lastSearchInfo + ' · ' + dt + 'ms') : ('CPU ('+dt+' ms)');
+  render();
+  updateStatus();
 }
 
 function sameMove(a,b){ return a && b && a.from.r===b.from.r && a.from.c===b.from.c && a.to.r===b.to.r && a.to.c===b.to.c && (a.promo||'')===(b.promo||''); }
@@ -1114,6 +1162,7 @@ function sameMove(a,b){ return a && b && a.from.r===b.from.r && a.from.c===b.fro
 document.getElementById('newGame').addEventListener('click', ()=>{
   // reset move list display properly
   moveListDisplay = [];
+  cpuLogEl.textContent = 'Belum ada langkah CPU.';
   resetGame();
 });
 
@@ -1175,6 +1224,7 @@ function trimMoveDisplayToPlies(plies){
 
 document.getElementById('side').addEventListener('change', ()=>{
   moveListDisplay=[];
+  cpuLogEl.textContent = 'Belum ada langkah CPU.';
   resetGame();
 });
 document.getElementById('level').addEventListener('change', ()=>{
