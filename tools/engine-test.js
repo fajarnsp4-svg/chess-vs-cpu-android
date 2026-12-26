@@ -40,15 +40,16 @@ if(p1!==20 || p2!==400 || p3!==8902) throw new Error('perft mismatch');
 if(evaluate(b0)!==0) throw new Error('initial eval != 0: '+evaluate(b0));
 
 // Kiwipete position perft(2)=2039 (castling, en passant, pins)
+// Kiwipete: r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1
 const kiwi = [
-  ['bR','bN',null,null,'bK',null,null,'bR'],
-  ['bP','bP','bP',null,null,'bP','bP','bP'],
-  [null,'bN',null,null,null,null,'bQ',null],
-  [null,null,'bB',null,'bP',null,null,null],
+  ['bR',null,null,null,'bK',null,null,'bR'],
+  ['bP',null,'bP','bP','bQ','bP','bB',null],
+  ['bB','bN',null,null,'bP','bN','bP',null],
   [null,null,null,'wP','wN',null,null,null],
-  [null,null,null,null,null,'wN',null,null],
-  ['wP','wP','wP',null,null,null,'wP','wP'],
-  ['wR',null,'wB','wQ','wK',null,null,'wR']
+  [null,'bP',null,null,'wP',null,null,null],
+  [null,null,'wN',null,null,'wQ',null,'bP'],
+  ['wP','wP','wP','wB','wB','wP','wP','wP'],
+  ['wR',null,null,null,'wK',null,null,'wR']
 ];
 const stK = {castling:{wK:true,wQ:true,bK:true,bQ:true}, ep:null, halfmove:0, fullmove:1};
 const kp1 = perft(kiwi,'w',stK,1), kp2 = perft(kiwi,'w',stK,2);
