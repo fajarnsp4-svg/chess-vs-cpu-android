@@ -17,7 +17,9 @@
     history: [],       // kandidat terbaik per kedalaman (panah + early-stop)
     bestDepth: 0,
     lastInfoAt: 0,
-    readyWaiters: []
+    readyWaiters: [],
+    cancelWait: false,   // menunggu bestmove dari pencarian yang di-stop agar tak bocor ke pencarian baru
+    cancelTimer: null
   };
 
   function bridge() {
@@ -65,14 +67,39 @@
     });
   };
 
+  // Setelah 'stop', Stockfish baru mengirim bestmove pencarian lama beberapa saat kemudian
+  // (bisa setelah readyok / setelah perintah position+go baru dikirim). Tahan pengiriman
+  // 'position' + 'go' berikutnya sampai bestmove lama tiba / dibuang.
+  function armCancelBarrier() {
+    if (sf.cancelWait) return;
+    sf.cancelWait = true;
+    clearTimeout(sf.cancelTimer);
+    sf.cancelTimer = setTimeout(() => {
+      sf.cancelWait = false;
+      if (sf.pending && !sf.pending.started) startSearch(sf.pending);
+    }, 4000);
+  }
+  function startSearch(p) {
+    if (p.started || sf.pending !== p) return;
+    p.started = true;
+    p.t0 = now();
+    send('position fen ' + p.fen);
+    send('go depth ' + (p.plan.maxDepth || 24));
+  }
+
   window.sfCancel = function () {
-    send('stop');
+    if (sf.pending) {
+      send('stop');
+      armCancelBarrier();
+    }
     finishPending(null);
   };
 
   window.stockfishDied = function () {
     sf.ready = false;
     sf.started = false;
+    sf.cancelWait = false;
+    clearTimeout(sf.cancelTimer);
     finishPending(null);
     // Proses bisa keluar (mis. FEN ditolak / OOM): minta MainActivity meluncurkan ulang
     const b = (typeof window.stockfishBridge !== 'undefined') ? window.stockfishBridge : null;
@@ -94,21 +121,22 @@
         onInfo: onInfo || null,
         onProgress: onProgress || null,
         resolve: resolve,
+        fen: fen,
         plan: plan,
+        started: false,
         t0: now(),
         recent: [],        // evaluasi akhir tiap kedalaman: {depth, uci, score}
         stopSent: false,
         safetyTimer: null
       };
       p.safetyTimer = setTimeout(() => {
-        if (sf.pending === p && !p.stopSent) {
+        if (sf.pending === p && p.started && !p.stopSent) {
           p.stopSent = true;
           send('stop');
         }
       }, MAX_THINK_MS);
       sf.pending = p;
-      send('position fen ' + fen);
-      send('go depth ' + plan.maxDepth);
+      if (!sf.cancelWait) startSearch(p);
     });
   };
 
@@ -173,6 +201,7 @@
       return;
     }
     if (line.indexOf('info depth ') === 0 && line.indexOf(' currmove ') > 0) {
+      if (sf.cancelWait || !sf.pending || !sf.pending.started) return;
       const p = sf.pending;
       if (p && p.onProgress) {
         const dm = /depth (\d+)/.exec(line);
@@ -187,7 +216,10 @@
       }
       return;
     }
+    // Baris info dari pencarian lama (saat menunggu bestmove pembatalan) jangan
+    // mencemari info/history/early-stop pencarian baru.
     if (line.indexOf('info ') === 0) {
+      if (sf.cancelWait || !sf.pending || !sf.pending.started) return;
       const dm = /depth (\d+)/.exec(line);
       const sm = /score (cp|mate) (-?\d+)/.exec(line);
       const pm = / pv (\S+)/.exec(line);
@@ -243,14 +275,23 @@
       return;
     }
     if (line.indexOf('bestmove ') === 0) {
-      const bm = /bestmove (\S+)/.exec(line);
+      if (sf.cancelWait) {
+        // bestmove dari pencarian yang dibatalkan: buang, lalu boleh mulai pencarian baru
+        sf.cancelWait = false;
+        clearTimeout(sf.cancelTimer);
+        if (sf.pending && !sf.pending.started) startSearch(sf.pending);
+        return;
+      }
       const p = sf.pending;
+      if (!p || !p.started) return;
+      const bm = /bestmove (\S+)/.exec(line);
       finishPending({
         uci: bm ? bm[1] : '(none)',
+        fen: p.fen,
         info: sf.info,
         depth: sf.bestDepth,
         nodes: sf.info[1] ? sf.info[1].nodes : 0,
-        ms: Math.round(now() - (p ? p.t0 : now()))
+        ms: Math.round(now() - p.t0)
       });
     }
   };

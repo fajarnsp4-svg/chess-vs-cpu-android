@@ -449,17 +449,22 @@ async function cpuMove(token){
     thinkingEl.textContent = 'Stockfish 19 berpikir... d' + prog.depth + ' · ' + prog.uci.toUpperCase();
   };
   let res = null;
-  for(let attempt=0; attempt<2 && !res; attempt++){
+  for(let attempt=0; attempt<3 && !res; attempt++){
+    if(myToken !== gameToken || boardToFen() !== fen) return;
     if(attempt>0){
       thinkingEl.textContent = 'Mengulang Stockfish 19...';
       if(!(await sfWaitReady(10000)) || myToken !== gameToken) return;
     }
     thinkingEl.textContent = 'Stockfish 19 berpikir...';
-    res = await sfSearch(fen, plan, onInfo, onProgress);
+    const r = await sfSearch(fen, plan, onInfo, onProgress);
+    // bestmove basi dari posisi sebelumnya (stop belum sempat menghasilkan bestmove)
+    if(r && r.fen && r.fen !== fen) continue;
+    res = r;
   }
   if(myToken !== gameToken || !res) return;
   const m = uciToMove(res.uci);
   if(!m){
+    console.warn('Langkah Stockfish tak valid:', res.uci, 'untuk FEN', fen);
     clearThinking();
     thinkingEl.textContent = '';
     statusEl.textContent = 'Langkah Stockfish tak valid: ' + res.uci;

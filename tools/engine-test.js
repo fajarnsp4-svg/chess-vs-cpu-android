@@ -129,5 +129,58 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   if (afterPromo !== 'wQ') throw new Error('cpuMove promosi gagal: ' + afterPromo);
   console.log('Promosi UCI OK:', ev('moveList'), '|', els.thinking.textContent);
 
+  // Regresi race condition stop -> bestmove basi (kasus "Langkah Stockfish tak valid: e5d4"):
+  // bestmove dari pencarian dibatalkan tidak boleh dianggap jawaban pencarian berikutnya.
+  const origUci = ctx.stockfishBridge.uci;
+  const cmds = [];
+  let legalBest = null, respond = false;
+  ctx.stockfishBridge.uci = cmd => {
+    cmds.push(cmd);
+    if (respond && cmd.indexOf('go depth ') === 0) {
+      ctx.window.stockfishLine('info depth 1 score cp 10 nodes 100 pv ' + legalBest);
+      ctx.window.stockfishLine('bestmove ' + legalBest);
+    }
+  };
+  ev(`board = initialBoard(); turn='w'; castling={wK:true,wQ:true,bK:true,bQ:true};
+      ep=null; halfmove=0; fullmove=1;`);
+  const fenA = ev('boardToFen()');
+  const pCancel = ev(`sfSearch('${fenA}',{maxDepth:20,minDepth:18,minThinkMs:100,softMs:200},null)`);
+  ev('sfCancel()'); // kirim stop; bestmove lama belum tiba
+  // Posisi B: setelah 1.e4 e5 2.d4 exd4 3.Qxd4 (e5d4 tidak legal lagi)
+  ev(`board = ${JSON.stringify([
+    ['bR','bN','bB','bQ','bK','bB','bN','bR'],
+    ['bP','bP','bP','bP',null,'bP','bP','bP'],
+    [null,null,null,null,null,null,null,null],
+    [null,null,null,null,null,null,null,null],
+    [null,null,null,'wQ',null,null,null,null],
+    [null,null,null,null,null,null,null,null],
+    ['wP','wP','wP',null,null,'wP','wP','wP'],
+    ['wR','wN','wB',null,'wK','wB','wN','wR']
+  ])}; turn='b'; castling={wK:true,wQ:true,bK:true,bQ:true}; ep=null; halfmove=0; fullmove=3;`);
+  const fenB = ev('boardToFen()');
+  legalBest = vm.runInContext(`(()=>{
+    const all = legalMoves(board, turn, {castling,ep,halfmove,fullmove});
+    return moveLabel(all[0]).toLowerCase().replace('=', '');
+  })()`, ctx);
+  const pNew = ev(`sfSearch('${fenB}',{maxDepth:20,minDepth:18,minThinkMs:100,softMs:200},null)`);
+  if (cmds.some(c => c.indexOf('position fen ' + fenB) === 0)) {
+    throw new Error('Pencarian baru dikirim sebelum bestmove pembatalan tiba');
+  }
+  // Bestmove basi dari posisi A tiba setelah pencarian B dibuat
+  respond = true;
+  ctx.window.stockfishLine('info depth 24 score cp 40 nodes 2311268 pv e5d4');
+  ctx.window.stockfishLine('bestmove e5d4');
+  // startSearch sudah dikirim saat bestmove basi dibuang
+  if (!cmds.some(c => c.indexOf('position fen ' + fenB) === 0)) {
+    throw new Error('Pencarian baru tidak dimulai setelah bestmove basi dibuang');
+  }
+  const r2 = await pNew;
+  await pCancel;
+  if (!r2 || r2.uci === 'e5d4' || r2.fen !== fenB || !ev(`uciToMove('${r2.uci}')`)) {
+    throw new Error('bestmove basi bocor ke pencarian baru: ' + JSON.stringify(r2));
+  }
+  ctx.stockfishBridge.uci = origUci;
+  console.log('Stop/bestmove barrier OK:', r2.uci, 'untuk', fenB);
+
   console.log('SEMUA TEST LULUS');
 })().catch(e => { console.error(e); process.exit(1); });
