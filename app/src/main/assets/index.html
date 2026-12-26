@@ -132,6 +132,8 @@
         <option value="3">Sulit</option>
         <option value="4">Sangat Sulit</option>
         <option value="5">Max</option>
+        <option value="6">Level 6</option>
+        <option value="7">Level 7 (Paksa)</option>
       </select>
     </div>
     <div>
@@ -598,7 +600,9 @@ function pickCpuMove(level){
     2: {depth:2, randomness:0.12, noise:35},
     3: {depth:3, randomness:0.04, noise:15},
     4: {depth:4, randomness:0.0,  noise:0},
-    5: {depth:4, randomness:0.0,  noise:0, extra:true} // Max: depth 4 + deeper quiescence already; plus prefer best strictly
+    5: {depth:4, randomness:0.0,  noise:0},
+    6: {depth:4, randomness:0.0,  noise:0},
+    7: {depth:5, randomness:0.0,  noise:0}
   }[level] || {depth:2, randomness:0.1, noise:30};
 
   // occasional random move for low levels
@@ -820,9 +824,11 @@ function cpuMove(){
     const t0 = performance.now();
     let move = null;
     if(level >= 4){
-      // Level 4: depth 4, 1.5s. Level 5 (Max): depth 5, 3.5s dengan iterative deepening + time limit.
-      const maxDepth = (level >= 5) ? 5 : 4;
-      const budget = (level >= 5) ? 3500 : 1500;
+      // Level 4: depth 4, 1.5s. Level 5: depth 5, 3.5s. Level 6: depth 6, 8s. Level 7 (Paksa): depth 7, 20s.
+      let maxDepth = 4, budget = 1500;
+      if(level === 5){ maxDepth = 5; budget = 3500; }
+      else if(level === 6){ maxDepth = 6; budget = 8000; }
+      else if(level >= 7){ maxDepth = 7; budget = 20000; }
       move = pickCpuMoveIterative(maxDepth, budget);
     } else {
       move = pickCpuMove(level);
@@ -852,7 +858,8 @@ function minimaxTimed(b, state, depth, alpha, beta, color, ply, maxPly){
   }
   if(state.halfmove >= 100) return 0;
   if(depth===0){
-    return quiescenceTimed(b,state,alpha,beta,color, maxPly>=4 ? 8 : 5);
+    const qd = maxPly >= 7 ? 12 : (maxPly >= 5 ? 10 : (maxPly >= 4 ? 8 : 5));
+    return quiescenceTimed(b,state,alpha,beta,color, qd);
   }
   const ordered = orderMoves(moves,b);
   if(color==='w'){
