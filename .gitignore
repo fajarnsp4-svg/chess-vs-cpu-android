@@ -1,13 +1,21 @@
-*.iml
+# Gradle / Android
 .gradle/
-/local.properties
-/.idea/
-.DS_Store
 /build/
-/captures/
-.externalNativeBuild/
+/app/build/
+/local.properties
+*.iml
+/.idea/
 .cxx/
-local.properties
-app/build/
+.externalNativeBuild/
+.kotlin/
+/captures/
+
+# Biner Stockfish hasil CI (diekstrak saat build, jangan di-commit)
+/app/src/main/jniLibs/
+
+# Artefak & log lokal
 *.apk
 *.aab
+*.zip
+*.log
+.DS_Store

@@ -1,4 +1,4 @@
-// Regresi aturan catur + jembatan UCI Stockfish 19 (tanpa biner native)
+// Regresi aturan catur + jembatan UCI Stockfish 19 (mock biner native — jalankan: node tools/engine-test.js)
 const fs = require('fs');
 const vm = require('vm');
 
@@ -280,7 +280,7 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
   if (!ev('sfPlan().opening')) throw new Error('Pembukaan harus berlaku sampai 10 langkah');
   console.log('sfPlan pembukaan OK:', JSON.stringify(openPlan));
 
-  // Setelah 10 langkah: kedalaman tinggi + mikir 10 dtk, pondering 60 dtk (tanpa opsi 120 dtk)
+  // Setelah 10 langkah: kedalaman tinggi + mikir 10 dtk, pondering 60 dtk (tanpa mode lama)
   ev(`moveHistory = new Array(10).fill(null);`);
   const plan = ev('sfPlan()');
   if (plan.opening || plan.minDepth < 20 || plan.maxDepth < 24 ||
@@ -289,7 +289,7 @@ const perft = vm.runInContext(`(function perft(b,color,st,depth){
     throw new Error('sfPlan tidak memenuhi target akurasi / plafon: ' + JSON.stringify(plan));
   }
   if (html.includes('maxAccBtn') || ev('typeof maxAccuracyMode') !== 'undefined') {
-    throw new Error('Opsi 120 dtk masih ada');
+    throw new Error('Mode akurasi lama masih ada');
   }
   console.log('sfPlan OK:', JSON.stringify(plan));
 
