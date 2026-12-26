@@ -2,7 +2,8 @@ const fs = require('fs');
 const vm = require('vm');
 
 const html = fs.readFileSync('app/src/main/assets/index.html', 'utf8');
-const js = html.split('<script>')[1].split('</script>')[0];
+const engineJs = fs.readFileSync('app/src/main/assets/engine.js', 'utf8');
+const js = engineJs + '\n' + html.split('<script>')[1].split('</script>')[0];
 
 function makeEl(id) {
   return {
@@ -24,7 +25,7 @@ const document = {
   createElement() { return makeEl('tmp'); },
   createElementNS() { return makeEl('svg'); }
 };
-const ctx = { document, html, performance: { now: () => Date.now() }, console, Math, Map, Int32Array, setTimeout };
+const ctx = { document, html, fs, performance: { now: () => Date.now() }, console, Math, Map, Int32Array, setTimeout };
 vm.createContext(ctx);
 vm.runInContext(js, ctx, { filename: 'index.html' });
 
@@ -60,6 +61,18 @@ const stK = {castling:{wK:true,wQ:true,bK:true,bQ:true}, ep:null, halfmove:0, fu
 const kp1 = perft(kiwi,'w',stK,1), kp2 = perft(kiwi,'w',stK,2);
 console.log('kiwipete perft:', kp1, kp2);
 if(kp1!==48 || kp2!==2039) throw new Error('kiwipete perft mismatch');
+function perftFastCheck(b, color, st, depth){
+  if(depth===0) return 1;
+  const ms = legalMovesFast(b, color, st);
+  if(depth===1) return ms.length;
+  let n=0;
+  for(const m of ms) withMoveFast(b,m,st,()=>{ n += perftFastCheck(b, color==='w'?'b':'w', st, depth-1); });
+  return n;
+}
+const fp3 = perftFastCheck(b0,'w',{castling:{wK:true,wQ:true,bK:true,bQ:true}, ep:null, halfmove:0, fullmove:1},3);
+const fkp2 = perftFastCheck(kiwi,'w',{castling:{wK:true,wQ:true,bK:true,bQ:true}, ep:null, halfmove:0, fullmove:1},2);
+if(fp3!==8902 || fkp2!==2039) throw new Error('in-place make/unmake perft mismatch: '+fp3+' '+fkp2);
+console.log('fast make/unmake perft:', fp3, fkp2);
 
 // search smoke test (Max level only, short budget)
 {
@@ -136,6 +149,24 @@ if(castling.wK || castling.wQ) throw new Error('castling rights not cleared');
 console.log('castling SAN:', moveList.join(' '));
 if(moveList.join(' ') !== 'O-O') throw new Error('castling SAN wrong: '+moveList.join(' '));
 
+// opponent modelling: predict user's likely replies and avoid traps among near-tied moves
+{
+  const pb = Array.from({length:8},()=>Array(8).fill(null));
+  pb[7][4]='wK'; pb[4][3]='wQ'; pb[7][0]='wR';
+  pb[0][4]='bK'; pb[0][3]='bR';
+  board = pb; cpuSide='w'; turn='w';
+  castling={wK:false,wQ:false,bK:false,bQ:false}; ep=null; halfmove=0; fullmove=20;
+  const stP = {castling:{...castling}, ep:null, halfmove:0, fullmove:20};
+  const safe = {m:{from:{r:4,c:3},to:{r:3,c:3}}, val:20};
+  const trap = {m:{from:{r:4,c:3},to:{r:1,c:3}}, val:18};
+  const picked = predictUserAndChoose(board, stP, 'w', [safe, trap], performance.now(), 1000);
+  if(!sameMove(picked.m, safe.m)) throw new Error('opponent model chose the trapped queen move');
+  const decisive = {m:{from:{r:4,c:3},to:{r:1,c:3}}, val:500};
+  const forced = predictUserAndChoose(board, stP, 'w', [decisive, safe], performance.now(), 1000);
+  if(!sameMove(forced.m, decisive.m)) throw new Error('opponent model overrode a decisive tactical advantage');
+  console.log('opponent reply prediction: OK');
+}
+
 // adaptive strategic budget (Max level)
 board = initialBoard(); turn='w'; cpuSide='b';
 const openPlan = adaptiveSearchPlan(board, st0, 'w');
@@ -201,6 +232,19 @@ render();
 flipHandlers[0]();
 if(viewSide !== v0) throw new Error('flip button did not rotate back');
 console.log('board flip + UI layout: OK');
+
+// parallel Lazy SMP wiring (workers share engine.js; deepest + consensus wins)
+const workerSrc = fs.readFileSync('app/src/main/assets/engine-worker.js', 'utf8');
+const mainSrc = fs.readFileSync('app/src/main/java/com/fajar/catur/MainActivity.java', 'utf8');
+if(!workerSrc.includes("importScripts('engine.js')") || !workerSrc.includes("cmd === 'cancel'")) throw new Error('worker missing engine import or cancel');
+if(!mainSrc.includes('WebViewAssetLoader') || !mainSrc.includes('appassets.androidplatform.net')) throw new Error('WebView asset origin not configured for Workers');
+if(!html.includes('engine-worker.js') || !html.includes('pickBestCandidate')) throw new Error('parallel coordinator missing');
+const mA = {from:{r:6,c:4},to:{r:4,c:4}}, mB = {from:{r:6,c:0},to:{r:4,c:0}};
+const ranked = pickBestCandidate([
+  {move:mA, depth:6, val:20}, {move:mB, depth:7, val:10}, {move:mB, depth:7, val:5}
+]);
+if(!sameMove(ranked.move, mB)) throw new Error('parallel candidate selection wrong');
+console.log('parallel Lazy SMP wiring: OK');
 
 console.log('ENGINE TEST OK');
 `;

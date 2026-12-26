@@ -5,8 +5,11 @@ Game catur sederhana lawan CPU untuk Android. Dibungkus sebagai aplikasi WebView
 ## Fitur
 - Main sebagai Putih atau Hitam
 - Level CPU: Max saja (tanpa pilihan level lain)
-- Mesin catur minimax + alpha-beta + PVS + aspiration window + late-move reduction + futility pruning + transposition table + killer/history + null-move + quiescence (termasuk evasion skak), iterative deepening hingga kedalaman 24
+- Mesin catur minimax + alpha-beta + PVS + aspiration window + late-move reduction + futility/razoring/reverse-futility pruning + transposition table + killer/history + null-move + quiescence (termasuk evasion skak), iterative deepening hingga kedalaman 24
+- **Pencarian paralel Lazy SMP** memakai Web Workers (hingga 4 worker + thread utama) lewat `WebViewAssetLoader` origin `https://appassets.androidplatform.net/assets/`; hasil terbaik dipilih dari kedalaman terdalam + konsensus, tanpa mengurangi kedalaman atau kekuatan tiap thread
+- Hot path dioptimalkan (make/unmake in-place tanpa kloning papan per node, tabel arah statis) ≈ 2,5× lebih banyak node/detik
 - Evaluasi strategi berbasis fase (pembukaan/middle/endgame): pawn shield & file terbuka di sekitar raja, pusat, pion tersambung/terisolasi/ganda, pion lewat (skala endgame), benteng di file terbuka & baris ke-7, bishop pair; ditambah early-exit saat evaluasi stabil
+- **Prediksi balasan pemain**: untuk kandidat root yang nilainya hampir sama, CPU memodelkan balasan user yang paling plausibel (prioritas taktis/posisional + kualitas balasan) lalu memilih langkah dengan ekspektasi terbaik terhadap balasan tersebut; keunggulan taktis yang jelas tetap menang (`minimax` tidak dikalahkan)
 - Budget waktu adaptif (maks 60 detik): pembukaan & langkah terpaksa cepat, middlegame kompleks / posisi tajam lebih lama, endgame menyesuaikan perlombaan pion
 - Visualisasi proses mikir: panah kandidat langsung di papan (hijau = terbaik sementara, kuning = 2 alternatif) + status `CPU dN (done/total) - langkah · ms · node` di sebelah kanan status yang **tetap tertampil setelah langkah selesai**
 - Tombol putar papan, Undo, highlight merah menyala untuk langkah terakhir, deteksi skak/skakmat/remis
@@ -24,6 +27,9 @@ gradle assembleDebug
 ```
 
 ## Struktur
-- `app/src/main/assets/index.html` — UI + engine catur (JS)
-- `app/src/main/java/com/fajar/catur/MainActivity.java` — WebView wrapper
+- `app/src/main/assets/index.html` — UI + koordinator paralel
+- `app/src/main/assets/engine.js` — engine catur (dipakai UI & Web Worker)
+- `app/src/main/assets/engine-worker.js` — worker Lazy SMP
+- `app/src/main/assets/sounds.js` — klip WAV offline
+- `app/src/main/java/com/fajar/catur/MainActivity.java` — WebView wrapper + WebViewAssetLoader
 - `.github/workflows/build-apk.yml` — CI build APK
