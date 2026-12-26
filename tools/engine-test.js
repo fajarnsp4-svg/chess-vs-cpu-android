@@ -10,14 +10,17 @@ function makeEl(id) {
     selectedIndex: 0, options: [], dataset: {},
     style: { setProperty() {} },
     classList: { add() {}, remove() {} },
-    addEventListener() {}, appendChild() {},
+    addEventListener() {}, appendChild() {}, removeChild() {},
+    setAttribute() {}, querySelectorAll() { return []; },
+    firstChild: null, tagName: '', children: [],
     scrollTop: 0, scrollHeight: 0
   };
 }
 const els = {};
 const document = {
   getElementById(id) { return els[id] || (els[id] = makeEl(id)); },
-  createElement() { return makeEl('tmp'); }
+  createElement() { return makeEl('tmp'); },
+  createElementNS() { return makeEl('svg'); }
 };
 const ctx = { document, performance: { now: () => Date.now() }, console, Math, Map, Int32Array, setTimeout };
 vm.createContext(ctx);
@@ -88,8 +91,9 @@ if(mateMove.from.r!==7 || mateMove.from.c!==4 || mateMove.to.r!==0 || mateMove.t
 const events = [];
 board = initialBoard(); turn='b'; cpuSide='b';
 castling={wK:true,wQ:true,bK:true,bQ:true}; ep=null; halfmove=0; fullmove=1;
-await pickCpuMoveIterative(4, 300, info=>events.push(info.type));
-if(!events.includes('depth') || !events.includes('root')) throw new Error('progress callback missing events');
+await pickCpuMoveIterative(4, 300, info=>events.push(info));
+if(!events.some(e=>e.type==='depth') || !events.some(e=>e.type==='root')) throw new Error('progress callback missing events');
+if(!events.some(e=>e.cands && e.cands.length)) throw new Error('progress callback missing candidates');
 console.log('progress events:', events.length);
 
 console.log('ENGINE TEST OK');

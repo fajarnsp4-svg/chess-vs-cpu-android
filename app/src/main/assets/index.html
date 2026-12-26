@@ -51,6 +51,20 @@
   .sq.dark { background: var(--dark); }
   .sq.selected { box-shadow: inset 0 0 0 4px #f6f669; background-blend-mode: multiply; }
   .sq.last { box-shadow: inset 0 0 0 4px rgba(255, 235, 59, 0.55); }
+  .sq.thinking-from { box-shadow: inset 0 0 0 5px #ff9800, inset 0 0 22px rgba(255,152,0,0.65); animation: thinkPulse 0.9s ease-in-out infinite; }
+  .sq.thinking-to { box-shadow: inset 0 0 0 5px #00e676, inset 0 0 22px rgba(0,230,118,0.6); animation: thinkPulse 0.9s ease-in-out infinite; }
+  @keyframes thinkPulse { 0%,100% { filter: brightness(1); } 50% { filter: brightness(1.22); } }
+  #arrowLayer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 5; }
+  #thinkBubble {
+    position: absolute; bottom: 8px; left: 8px; right: 8px; z-index: 6;
+    background: rgba(15,15,15,0.86); color: #fff; border: 1px solid #4caf50;
+    border-radius: 8px; padding: 7px 10px; font-size: 12px; line-height: 1.45;
+    font-family: ui-monospace, Menlo, Consolas, monospace; pointer-events: none;
+    display: none; box-shadow: 0 3px 12px rgba(0,0,0,0.5);
+  }
+  #thinkBubble.show { display: block; }
+  #thinkBubble .cand { color: #a5d6a7; }
+  #thinkBubble .cand.alt { color: #ffe082; }
   .sq.check { background: radial-gradient(ellipse at center, #ff0000 0%, rgba(255,0,0,0.5) 40%, transparent 75%) , var(--sqbg); }
   .sq .dot {
     width: 28%; height: 28%; background: var(--move); border-radius: 50%;
@@ -119,6 +133,17 @@
 
   <div class="board-wrap">
     <div id="board"></div>
+    <svg id="arrowLayer" viewBox="0 0 800 800" preserveAspectRatio="none">
+      <defs>
+        <marker id="headBest" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+          <path d="M0,0 L8,4 L0,8 z" fill="#00e676"/>
+        </marker>
+        <marker id="headAlt" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+          <path d="M0,0 L8,4 L0,8 z" fill="#ffca28"/>
+        </marker>
+      </defs>
+    </svg>
+    <div id="thinkBubble"></div>
     <div id="promoModal" class="promo-modal">
       <div class="promo-box">
         <p>Pilih promosi</p>
@@ -220,6 +245,7 @@ function resetGame() {
   ep = null; halfmove=0; fullmove=1;
   selected=null; legalForSelected=[]; lastMove=null; gameOver=false;
   moveHistory=[]; moveList=[]; pendingPromo=null;
+  clearThinking();
   document.getElementById('promoModal').classList.remove('show');
   playerSide = document.getElementById('side').value;
   cpuSide = playerSide === 'w' ? 'b' : 'w';
@@ -660,12 +686,66 @@ const statusEl = document.getElementById('status');
 const thinkingEl = document.getElementById('thinking');
 const movesEl = document.getElementById('moves');
 const cpuLogEl = document.getElementById('cpuLog');
+const arrowLayer = document.getElementById('arrowLayer');
+const thinkBubble = document.getElementById('thinkBubble');
+let thinkingArrows = []; // [{m, val}] kandidat yang sedang dipertimbangkan CPU
 function logCpu(msg){
   const lines = cpuLogEl.textContent.split('\n').filter(Boolean);
   lines.push(msg);
   while(lines.length > 40) lines.shift();
   cpuLogEl.textContent = lines.join('\n');
   cpuLogEl.scrollTop = cpuLogEl.scrollHeight;
+}
+function svgEl(tag, attrs){
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for(const k in attrs) e.setAttribute(k, attrs[k]);
+  return e;
+}
+function drawThinkingArrows(){
+  for(const child of Array.from(arrowLayer.children || [])){
+    if(child.tagName !== 'defs') arrowLayer.removeChild(child);
+  }
+  // koordinat tampilan mengikuti orientasi papan (playerSide)
+  const vx = c => (playerSide==='w' ? c : 7-c) * 100 + 50;
+  const vy = r => (playerSide==='w' ? r : 7-r) * 100 + 50;
+  thinkingArrows.slice(0,3).forEach((cand, idx)=>{
+    const m = cand.m;
+    const x1 = vx(m.from.c), y1 = vy(m.from.r);
+    const x2 = vx(m.to.c), y2 = vy(m.to.r);
+    const best = idx === 0;
+    const dx = x2-x1, dy = y2-y1, len = Math.hypot(dx,dy) || 1;
+    const sx = x1 + dx/len*28, sy = y1 + dy/len*28;
+    const ex = x2 - dx/len*30, ey = y2 - dy/len*30;
+    arrowLayer.appendChild(svgEl('line', {
+      x1:sx, y1:sy, x2:ex, y2:ey,
+      stroke: best ? '#00e676' : '#ffca28',
+      'stroke-width': best ? 15 : 10,
+      'stroke-linecap': 'round',
+      opacity: best ? 0.9 : (idx===1 ? 0.55 : 0.35),
+      'marker-end': best ? 'url(#headBest)' : 'url(#headAlt)'
+    }));
+  });
+}
+function showThinking(cands, info){
+  thinkingArrows = cands || [];
+  if(!thinkingArrows.length){ clearThinking(); return; }
+  const top = thinkingArrows[0];
+  let html = 'CPU memikirkan <span class="cand">' + moveLabel(top.m) + '</span>';
+  if(info) html += ' · d' + info.depth + (info.type==='root' ? ' (' + info.done + '/' + info.total + ')' : '');
+  if(thinkingArrows.length > 1){
+    html += '<br>kandidat lain: ' + thinkingArrows.slice(1).map(c =>
+      '<span class="cand alt">' + moveLabel(c.m) + '</span>').join(', ');
+  }
+  thinkBubble.innerHTML = html;
+  thinkBubble.classList.add('show');
+  render(); // render square highlights + arrows on board
+}
+function clearThinking(){
+  thinkingArrows = [];
+  drawThinkingArrows();
+  thinkBubble.classList.remove('show');
+  // hapus highlight kotak dari render terakhir
+  for(const sq of boardEl.querySelectorAll('.thinking-from,.thinking-to')) sq.classList.remove('thinking-from','thinking-to');
 }
 
 function render(){
@@ -689,6 +769,11 @@ function render(){
       if(lastMove && ((lastMove.from.r===r && lastMove.from.c===c) || (lastMove.to.r===r && lastMove.to.c===c))) sq.classList.add('last');
       if(selected && selected.r===r && selected.c===c) sq.classList.add('selected');
       if(kingInCheck && kingInCheck.r===r && kingInCheck.c===c) sq.classList.add('check');
+      const bestCand = thinkingArrows[0] && thinkingArrows[0].m;
+      if(bestCand){
+        if(bestCand.from.r===r && bestCand.from.c===c) sq.classList.add('thinking-from');
+        if(bestCand.to.r===r && bestCand.to.c===c) sq.classList.add('thinking-to');
+      }
 
       const lm = legal.find(m=>m.to.r===r && m.to.c===c);
       if(lm){
@@ -718,6 +803,7 @@ function render(){
       boardEl.appendChild(sq);
     }
   }
+  drawThinkingArrows();
   renderMoves();
 }
 
@@ -1061,6 +1147,7 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress){
     let bestM = null;
     const ordered = orderMovesFast(moves, board, best, 0, cpuSide);
     let completed = true;
+    const rootScores = [];
     for(let i=0; i<ordered.length; i++){
       const m = ordered[i].m;
       const res = makeMoveOn(board,m,state0);
@@ -1080,6 +1167,7 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress){
         }
       }
       if(val===null){ completed = false; break; }
+      rootScores.push({m, val});
       if(cpuSide==='w'){
         if(val>bestVal){ bestVal=val; bestM=m; }
         if(val>alpha) alpha=val;
@@ -1087,9 +1175,11 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress){
         if(val<bestVal){ bestVal=val; bestM=m; }
         if(val<beta) beta=val;
       }
-      // Yield so the UI can repaint the live thinking log
+      // Yield so the UI can repaint the live thinking log and on-board arrows
       if(onProgress && (performance.now()-lastYield > 120 || i===ordered.length-1)){
-        onProgress({type:'root', depth, done:i+1, total:ordered.length, best:bestM||m, nodes:searchNodes, ms:Math.round(performance.now()-start)});
+        const cands = rootScores.slice().sort((a,b)=> cpuSide==='w' ? b.val-a.val : a.val-b.val).slice(0,3);
+        if(!cands.some(c=>sameMove(c.m, bestM||m))) cands.unshift({m:bestM||m, val:bestVal});
+        onProgress({type:'root', depth, done:i+1, total:ordered.length, best:bestM||m, cands:cands.slice(0,3), nodes:searchNodes, ms:Math.round(performance.now()-start)});
         await new Promise(r=>setTimeout(r,0));
         lastYield = performance.now();
       }
@@ -1098,7 +1188,8 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress){
     if(bestM) best = bestM;
     completedDepth = depth;
     if(onProgress){
-      onProgress({type:'depth', depth, best, score:bestVal, nodes:searchNodes, ms:Math.round(performance.now()-start)});
+      const cands = rootScores.slice().sort((a,b)=> cpuSide==='w' ? b.val-a.val : a.val-b.val).slice(0,3);
+      onProgress({type:'depth', depth, best, score:bestVal, cands, nodes:searchNodes, ms:Math.round(performance.now()-start)});
       await new Promise(r=>setTimeout(r,0));
       lastYield = performance.now();
     }
@@ -1117,6 +1208,7 @@ async function cpuMove(){
   if(gameOver || turn!==cpuSide) return;
   const level = parseInt(document.getElementById('level').value,10);
   cpuLogEl.textContent = '';
+  clearThinking();
   thinkingEl.textContent = 'CPU mikir...';
   await new Promise(r=>setTimeout(r,20));
   const t0 = performance.now();
@@ -1134,6 +1226,7 @@ async function cpuMove(){
   if(level >= 4){
     move = await pickCpuMoveIterative(cfg[0], cfg[1], info=>{
       const label = moveLabel(info.best);
+      showThinking(info.cands, info);
       if(info.type === 'depth'){
         logCpu('d' + info.depth + ' · ' + info.nodes + 'n · ' + info.ms + 'ms · terbaik ' + label + ' (' + info.score + ')');
         thinkingEl.textContent = 'CPU d' + info.depth + ' · ' + info.ms + 'ms';
@@ -1143,13 +1236,16 @@ async function cpuMove(){
     });
   } else {
     move = pickCpuMove(level);
+    showThinking(move ? [{m:move, val:0}] : []);
     logCpu('Level ' + level + ' · pilih ' + moveLabel(move));
+    await new Promise(r=>setTimeout(r,320));
   }
   const dt = Math.round(performance.now()-t0);
   if(!move){
-    thinkingEl.textContent=''; updateStatus(); return;
+    clearThinking(); thinkingEl.textContent=''; updateStatus(); return;
   }
   logCpu('SELESAI: ' + lastSearchInfo + ' · ' + dt + 'ms → ' + moveLabel(move));
+  clearThinking();
   moveHistory.push(cloneState());
   applyMove(move);
   thinkingEl.textContent = level >= 4 ? ('CPU ' + lastSearchInfo + ' · ' + dt + 'ms') : ('CPU ('+dt+' ms)');
@@ -1180,6 +1276,7 @@ document.getElementById('undoBtn').addEventListener('click', ()=>{
   rebuildDisplayFromHistoryFallback();
   gameOver=false;
   selected=null; legalForSelected=[];
+  clearThinking();
   render(); updateStatus(); thinkingEl.textContent='';
 });
 
