@@ -410,6 +410,7 @@ function runWorkers(plan, myToken){
     cmd:'search', id:myToken,
     board: board.map(r=>r.slice()), cpuSide,
     castling:{...castling}, ep:ep?{...ep}:null, halfmove, fullmove,
+    prevCpuMove: prevCpuMove?{...prevCpuMove}:null,
     seen: Array.from(seenPositions.entries()),
     maxDepth: plan.maxDepth, timeMs: plan.timeMs
   };

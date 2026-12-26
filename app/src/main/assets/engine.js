@@ -14,7 +14,7 @@ const PST = {
 };
 
 let board, turn, castling, ep, halfmove, fullmove;
-let selected = null, legalForSelected = [], lastMove = null;
+let selected = null, legalForSelected = [], lastMove = null, prevCpuMove = null;
 let gameOver = false, playerSide = 'w', cpuSide = 'b', viewSide = 'w';
 let moveHistory = []; // for undo (stores state)
 let moveList = [];
@@ -27,13 +27,14 @@ function cloneState() {
     board: board.map(r => r.slice()),
     turn, castling: {...castling}, ep: ep ? {...ep} : null,
     halfmove, fullmove, lastMove: lastMove ? {...lastMove} : null,
+    prevCpuMove: prevCpuMove ? {...prevCpuMove} : null,
     gameOver, moveList: moveList.slice()
   };
 }
 function restoreState(s) {
   board = s.board.map(r=>r.slice()); turn=s.turn; castling={...s.castling};
   ep = s.ep?{...s.ep}:null; halfmove=s.halfmove; fullmove=s.fullmove;
-  lastMove = s.lastMove?{...s.lastMove}:null; gameOver=s.gameOver; moveList=s.moveList.slice();
+  lastMove = s.lastMove?{...s.lastMove}:null; prevCpuMove=s.prevCpuMove?{...s.prevCpuMove}:null; gameOver=s.gameOver; moveList=s.moveList.slice();
   rebuildSeenPositions();
 }
 
@@ -54,7 +55,7 @@ function resetGame() {
   turn = 'w';
   castling = {wK:true,wQ:true,bK:true,bQ:true};
   ep = null; halfmove=0; fullmove=1;
-  selected=null; legalForSelected=[]; lastMove=null; gameOver=false;
+  selected=null; legalForSelected=[]; lastMove=null; prevCpuMove=null; gameOver=false;
   moveHistory=[]; moveList=[]; pendingPromo=null;
   gameToken++;
   seenPositions = new Map();
@@ -375,9 +376,11 @@ function moveToSAN(m, b, state, legal){
 function applyMove(m){
   const san = moveToSAN(m, board, {castling,ep,halfmove,fullmove}, legalMoves(board, turn, {castling,ep,halfmove,fullmove}));
   sfxForMove(m, san);
+  const mover = turn;
   const res = makeMoveOn(board, m, {castling,ep,halfmove,fullmove});
   board = res.b; castling=res.state.castling; ep=res.state.ep; halfmove=res.state.halfmove; fullmove=res.state.fullmove;
   lastMove = {from:{...m.from}, to:{...m.to}};
+  if(mover === cpuSide) prevCpuMove = {from:{...m.from}, to:{...m.to}};
   moveList.push(san);
   turn = (turn==='w')?'b':'w';
   const key = boardHash(board, {castling,ep,halfmove,fullmove}, turn);
@@ -871,7 +874,14 @@ async function pickCpuMoveIterative(maxDepth, timeMs, onProgress, token){
       if(val===null){ completed = false; break; }
       // Avoid repeating a position 3x unless it is clearly winning
       const rep = seenPositions.get(boardHash(rootBoard, state0, nextColor)) || 0;
-      const adjVal = rep >= 2 ? (cpuSide==='w' ? val - 80 : val + 80) : val;
+      // Small anti-shuffle penalty for an immediate quiet back-and-forth of the
+      // same piece (e.g. Rg8 then Rh8): breaks near-ties toward real development
+      // without ever overriding a tactical or clearly better move.
+      const undo = prevCpuMove && !m.capture && !m.promo && !m.castle &&
+        m.from.r===prevCpuMove.to.r && m.from.c===prevCpuMove.to.c &&
+        m.to.r===prevCpuMove.from.r && m.to.c===prevCpuMove.from.c;
+      let adjVal = rep >= 2 ? (cpuSide==='w' ? val - 80 : val + 80) : val;
+      if(undo) adjVal += cpuSide==='w' ? -18 : 18;
       rootScores.push({m, val: adjVal});
       if(cpuSide==='w'){
         if(adjVal>bestVal){ bestVal=adjVal; bestM=m; }

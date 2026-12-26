@@ -177,6 +177,28 @@ if(moveList.join(' ') !== 'O-O') throw new Error('castling SAN wrong: '+moveList
   console.log('colour-symmetric evaluation (passed pawns / king shield): OK');
 }
 
+// Anti-shuffle: after ...Rg8, an immediate quiet ...Rh8 must lose to real
+// development among near-tied moves (small 18 cp penalty, never overrides tactics).
+{
+  board = [["bR",null,"bB","bQ","bK","bB","bR",null],
+    ["bP","bP","bP","bP","bP","bP","bP","bP"],
+    [null,null,null,null,null,"bN",null,null],
+    [null,null,null,"wP",null,null,null,null],
+    [null,null,null,null,null,null,null,null],
+    [null,null,"wN","wB",null,"wP",null,null],
+    ["wP","wP","wP",null,null,"wP","wP","wP"],
+    ["wR",null,"wB","wQ","wK",null,null,"wR"]];
+  turn='b'; cpuSide='b';
+  castling={wK:true,wQ:true,bK:false,bQ:true}; ep=null; halfmove=4; fullmove=6;
+  prevCpuMove={from:{r:0,c:7},to:{r:0,c:6}};
+  seenPositions=new Map();
+  const am = await pickCpuMoveIterative(8, 1200);
+  const alabel = squareName(am.from.r,am.from.c)+squareName(am.to.r,am.to.c);
+  if(alabel === 'g8h8') throw new Error('anti-shuffle failed, chose '+alabel);
+  prevCpuMove=null;
+  console.log('anti-shuffle tie-break: OK ('+alabel+')');
+}
+
 // opponent modelling: predict user's likely replies and avoid traps among near-tied moves
 {
   const pb = Array.from({length:8},()=>Array(8).fill(null));

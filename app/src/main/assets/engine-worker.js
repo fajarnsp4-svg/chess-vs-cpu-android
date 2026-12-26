@@ -21,6 +21,7 @@ self.onmessage = function(e){
   halfmove = d.halfmove;
   fullmove = d.fullmove;
   seenPositions = new Map(d.seen);
+  prevCpuMove = d.prevCpuMove ? {...d.prevCpuMove} : null;
   gameToken = id;
   searchSalt = d.salt || 1;
   TT.clear();
