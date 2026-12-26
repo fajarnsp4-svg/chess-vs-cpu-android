@@ -29,7 +29,7 @@ function perft(b, color, st, depth){
   const ms = legalMoves(b, color, st);
   if(depth===1) return ms.length;
   let n=0;
-  for(const m of ms){ const r=makeMoveOn(b,m,st); n+=perft(r.b, r.state, color==='w'?'b':'w', depth-1); }
+  for(const m of ms){ const r=makeMoveOn(b,m,st); n+=perft(r.b, color==='w'?'b':'w', r.state, depth-1); }
   return n;
 }
 const st0 = {castling:{wK:true,wQ:true,bK:true,bQ:true}, ep:null, halfmove:0, fullmove:1};
