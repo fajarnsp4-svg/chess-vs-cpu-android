@@ -1,38 +1,30 @@
 # Catur vs CPU (Android APK)
 
-Game catur sederhana lawan CPU untuk Android. Dibungkus sebagai aplikasi WebView (offline, tanpa server).
+Game catur lawan **Stockfish 19 Full** untuk Android. Dibungkus sebagai aplikasi WebView (offline, tanpa server, tanpa izin internet).
 
 ## Fitur
 - Main sebagai Putih atau Hitam
-- Level CPU: Max saja (tanpa pilihan level lain)
-- Mesin catur minimax + alpha-beta + PVS + aspiration window + late-move reduction + futility/razoring/reverse-futility pruning + transposition table + killer/history + null-move + quiescence (termasuk evasion skak), iterative deepening hingga kedalaman 24
-- **Pencarian paralel Lazy SMP** memakai Web Workers (hingga 4 worker + thread utama) lewat `WebViewAssetLoader` origin `https://appassets.androidplatform.net/assets/`; hasil terbaik dipilih dari kedalaman terdalam + konsensus, tanpa mengurangi kedalaman atau kekuatan tiap thread
-- Hot path dioptimalkan (make/unmake in-place tanpa kloning papan per node, tabel arah statis) ≈ 2,5× lebih banyak node/detik
-- Evaluasi strategi berbasis fase (pembukaan/middle/endgame): pawn shield & file terbuka di sekitar raja, pusat, pion tersambung/terisolasi/ganda, pion lewat (skala endgame), benteng di file terbuka & baris ke-7, bishop pair; ditambah early-exit saat evaluasi stabil
-- **Prediksi balasan pemain**: untuk kandidat root yang nilainya hampir sama (≤25 cp), CPU memodelkan balasan user yang paling plausibel (prioritas taktis/posisional + kualitas balasan) lalu memilih langkah dengan ekspektasi terbaik terhadap balasan tersebut; bobot minimax tetap dominan (85%) dan keunggulan taktis jelas tidak pernah dikalahkan
-- Koreksi asimetri warna pada null-move / reverse-futility pruning, skor mate di tabel transposisi, serta penghapusan skor mate palsu saat horizon quiescence berakhir dalam skak; early-exit dilepas agar kedalaman terus naik sampai budget adaptif habis
-- Koreksi evaluasi simetris warna (`typeOf(pp)==='p'` pada deteksi pion lewat & perisai raja): sebelumnya pion Hitam yang diblokir pion Putih tetap dianggap "passed" dan Raja Putih tidak mendapat bonus perisai, sehingga CPU sebagai Hitam meremehkan kehilangan buah dan mengorbankan kuda untuk pion
-- Anti-shuffle: penalti kecil (18 cp) pada langkah diam yang langsung membalik langkah CPU sebelumnya (mis. `...Rg8` lalu `...Rh8`), diterapkan di main thread maupun Web Worker; hanya memecah near-tie, tidak pernah mengalahkan keunggulan taktis
-- Budget waktu adaptif (maks 60 detik): pembukaan & langkah terpaksa cepat, middlegame kompleks / posisi tajam lebih lama, endgame menyesuaikan perlombaan pion
-- Visualisasi proses mikir: panah kandidat langsung di papan (hijau = terbaik sementara, kuning = 2 alternatif) + status `CPU dN (done/total) - langkah · ms · node` di sebelah kanan status yang **tetap tertampil setelah langkah selesai**
-- Tombol putar papan, Undo, highlight merah menyala untuk langkah terakhir, deteksi skak/skakmat/remis
+- **Satu-satunya mesin CPU: Stockfish 19 Full** (rilis `sf_19`, NNUE SFNNv16 penuh tertanam ~98 MB), dikompilasi native arm64 PIE via Android NDK r27c di GitHub Actions dan dijalankan rootless dari `nativeLibraryDir`
+- Multi-thread (2–4 thread sesuai jumlah core, Hash 256 MB), MultiPV 3 untuk panah kandidat, budget waktu adaptif 0,7–5 detik/langkah lewat UCI (`position fen` + `go movetime`)
+- Aturan & validasi langkah di sisi klien (legal moves, rokade, en passant, promosi, skak/skakmat/remis, pengulangan 3x, material tidak cukup, 50 langkah); `bestmove` dari Stockfish dipetakan ke langkah legal sebelum dieksekusi
+- Visualisasi proses mikir: panah kandidat langsung di papan (hijau = terbaik sementara, kuning = 2 alternatif) + status `Stockfish 19 dN - langkah · ms · node` yang **tetap tertampil setelah langkah selesai**
+- Tombol putar papan, Undo, highlight merah menyala untuk langkah terakhir
 - Promosi pion (pilih menteri/benteng/gajah/kuda)
 - Efek suara offline (klip WAV tertanam, diputar via HTML5 Audio: klik langkah, tangkap, rokade, skak, akhir partai) + tombol mute di judul
 - Offline (tanpa izin internet)
 
 ## Build
-APK dibangun otomatis lewat GitHub Actions (`.github/workflows/build-apk.yml`).
-- Buka tab **Actions** → workflow **Build Android APK** → download artifact `catur-vs-cpu-debug-apk`.
+APK dibangun otomatis lewat GitHub Actions (`.github/workflows/build-apk.yml`), termasuk kompilasi Stockfish 19 Full dari sumber resmi `official-stockfish/Stockfish` tag `sf_19` dengan NDK r27c (`ARCH=armv8 COMP=ndk`, PIE + page alignment 16 KB).
+- Buka tab **Actions** → workflow **Build Android APK** → download artifact `catur-vs-cpu-debug-apk` (~70 MB, hanya arm64-v8a).
 
-Build lokal (jika punya Android SDK + Gradle):
-```bash
-gradle assembleDebug
-```
+Build lokal tanpa biner Stockfish (`gradle assembleDebug`) akan menghasilkan APK UI tanpa mesin CPU; gunakan artifact CI untuk bermain melawan Stockfish 19.
 
 ## Struktur
-- `app/src/main/assets/index.html` — UI + koordinator paralel
-- `app/src/main/assets/engine.js` — engine catur (dipakai UI & Web Worker)
-- `app/src/main/assets/engine-worker.js` — worker Lazy SMP
+- `app/src/main/assets/index.html` — UI + koordinator UCI Stockfish
+- `app/src/main/assets/stockfish.js` — jembatan UCI: FEN, handshake, parsing `info`/`bestmove`, kandidat panah
+- `app/src/main/assets/engine.js` — aturan catur & validasi langkah (tanpa mesin pencarian)
 - `app/src/main/assets/sounds.js` — klip WAV offline
-- `app/src/main/java/com/fajar/catur/MainActivity.java` — WebView wrapper + WebViewAssetLoader
-- `.github/workflows/build-apk.yml` — CI build APK
+- `app/src/main/java/com/fajar/catur/MainActivity.java` — WebView wrapper + WebViewAssetLoader + proses Stockfish & `stockfishBridge`
+- `app/src/main/jniLibs/arm64-v8a/libstockfish.so` — dihasilkan CI (tidak di-commit), diekstrak ke `nativeLibraryDir`
+- `tools/engine-test.js` — regresi perft, FEN, pemetaan UCI, dan alur `cpuMove` via mock UCI
+- `.github/workflows/build-apk.yml` — CI build Stockfish 19 + APK

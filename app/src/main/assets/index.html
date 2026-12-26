@@ -152,10 +152,11 @@
     <button id="undoBtn" class="secondary">Undo</button>
   </div>
 
-  <div class="footer">Mesin catur Max adaptif (alpha-beta + PVS + TT). Offline.</div>
+  <div class="footer">Stockfish 19 Full (NNUE, native arm64). Offline.</div>
 </div>
 <script src="engine.js"></script>
 <script src="sounds.js"></script>
+<script src="stockfish.js"></script>
 <script>
 /* ===== Offline audio (WAV data URI via HTML5 Audio) ===== */
 let soundOn = true;
@@ -389,96 +390,66 @@ function updateStatus(){
   }
 }
 
-/* ===== Parallel Lazy SMP: main thread + Web Workers, same full-depth search ===== */
-const WORKER_COUNT = (typeof navigator!=='undefined' && typeof Worker!=='undefined')
-  ? Math.min(4, Math.max(1, (navigator.hardwareConcurrency||4) - 1)) : 0;
-let workerPool = [];
-function ensureWorkers(){
-  if(workerPool.length || WORKER_COUNT===0) return workerPool;
-  try{
-    for(let i=0;i<WORKER_COUNT;i++) workerPool.push(new Worker('engine-worker.js'));
-  }catch(e){ workerPool = []; }
-  return workerPool;
-}
-function cancelWorkers(){
-  for(const w of workerPool){ try{ w.postMessage({cmd:'cancel'}); }catch(e){} }
-}
-function runWorkers(plan, myToken){
-  const ws = ensureWorkers();
-  if(!ws.length) return Promise.resolve([]);
-  const payload = {
-    cmd:'search', id:myToken,
-    board: board.map(r=>r.slice()), cpuSide,
-    castling:{...castling}, ep:ep?{...ep}:null, halfmove, fullmove,
-    prevCpuMove: prevCpuMove?{...prevCpuMove}:null,
-    seen: Array.from(seenPositions.entries()),
-    maxDepth: plan.maxDepth, timeMs: plan.timeMs
-  };
-  return Promise.all(ws.map((w,i)=>new Promise(resolve=>{
-    const timer = setTimeout(()=>resolve(null), plan.timeMs + 4000);
-    const onMsg = (e)=>{
-      if(e.data && e.data.id===myToken){
-        clearTimeout(timer);
-        w.removeEventListener('message', onMsg);
-        resolve(e.data);
-      }
-    };
-    w.addEventListener('message', onMsg);
-    try{ w.postMessage({...payload, salt:i+1}); }
-    catch(err){ clearTimeout(timer); w.removeEventListener('message', onMsg); resolve(null); }
-  }))).then(res=>res.filter(x=>x && x.move));
-}
-function pickBestCandidate(list, side){
-  let best=null;
-  for(const c of list){
-    if(!best){ best=c; continue; }
-    if(c.depth > best.depth) best=c;
-    else if(c.depth === best.depth){
-      const votesA = list.filter(x=>sameMove(x.move,c.move)).length;
-      const votesB = list.filter(x=>sameMove(x.move,best.move)).length;
-      const betterVal = side==='w' ? c.val > best.val : c.val < best.val;
-      if(votesA > votesB || (votesA===votesB && betterVal)) best=c;
-    }
+/* ===== Stockfish 19 Full (native UCI, satu-satunya mesin CPU) ===== */
+function sfBudgetMs(){
+  const legal = legalMoves(board, turn, {castling,ep,halfmove,fullmove});
+  if(legal.length <= 2) return 700;
+  let phase = 0;
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++){
+    const p=board[r][c]; if(!p) continue;
+    const t=typeOf(p);
+    phase += (t==='q'?4:t==='r'?2:(t==='b'||t==='n')?1:0);
   }
-  return best;
+  if(fullmove <= 6) return 1200;
+  return Math.round(1500 + 3500 * Math.min(1, phase/24));
 }
+
 async function cpuMove(token){
   if(gameOver || turn!==cpuSide) return;
   if(token !== undefined && token !== gameToken) return;
   const myToken = gameToken;
-  cancelWorkers();
+  sfCancel();
   clearThinking();
-  await new Promise(r=>setTimeout(r,20));
-  if(myToken !== gameToken) return;
-  thinkingEl.textContent = 'CPU mikir...';
+  thinkingEl.textContent = 'Memuat Stockfish 19...';
 
-  const plan = adaptiveSearchPlan(board, {castling,ep,halfmove,fullmove}, cpuSide);
-  const t0 = performance.now();
-  const mainP = pickCpuMoveIterative(plan.maxDepth, plan.timeMs, info=>{
-    if(myToken !== gameToken) return;
-    setThinkingArrows(info.cands, info);
-  }, myToken);
-  const workerP = runWorkers(plan, myToken);
-  const [mainMove, results] = await Promise.all([mainP, workerP]);
+  const ready = await sfWaitReady(15000);
   if(myToken !== gameToken) return;
-
-  const cands = [];
-  if(mainMove) cands.push({move:mainMove, depth:lastSearchDepth, val:lastSearchVal, nodes:searchNodes, ms:Math.round(performance.now()-t0)});
-  for(const r of results) cands.push({move:r.move, depth:r.depth||0, val:r.val||0, nodes:r.nodes||0, ms:r.ms||0});
-  const chosen = pickBestCandidate(cands, cpuSide);
-  if(!chosen){ clearThinking(); updateStatus(); return; }
-  if(chosen !== cands[0] && /^CPU d/.test(thinkingEl.textContent)){
-    thinkingEl.textContent = 'CPU d' + chosen.depth + ' - ' + moveLabel(chosen.move) + ' · ' + chosen.ms + 'ms · ' + chosen.nodes + 'n';
+  if(!ready){
+    thinkingEl.textContent = '';
+    statusEl.textContent = 'Stockfish 19 gagal dimuat';
+    return;
   }
+
+  const t0 = performance.now();
+  const res = await sfSearch(boardToFen(), sfBudgetMs(), info=>{
+    if(myToken !== gameToken) return;
+    lastSearchInfo = 'd' + info.depth + ' · ' + info.nodes + 'n';
+    const top = info.info && info.info[1];
+    if(top) lastSearchVal = top.scoreMate !== undefined ? top.scoreMate : (top.score || 0);
+    const cands = sfCandidates(info.info);
+    setThinkingArrows(cands, {
+      depth: info.depth, nodes: info.nodes,
+      ms: Math.round(performance.now()-t0),
+      best: cands[0] && cands[0].m
+    });
+  });
+  if(myToken !== gameToken || !res) return;
+  const m = uciToMove(res.uci);
+  if(!m){ clearThinking(); updateStatus(); return; }
+  lastSearchInfo = 'd' + res.depth + ' · ' + res.nodes + 'n';
+  const top = res.info && res.info[1];
+  if(top) lastSearchVal = top.scoreMate !== undefined ? top.scoreMate : (top.score || 0);
+  thinkingEl.textContent = 'Stockfish 19 d' + res.depth + ' - ' + res.uci.toUpperCase() +
+    ' · ' + res.ms + 'ms · ' + res.nodes + 'n';
   clearThinking();
   moveHistory.push(cloneState());
-  applyMove(chosen.move);
+  applyMove(m);
   render();
   updateStatus();
 }
 
 document.getElementById('newGame').addEventListener('click', ()=>{
-  cancelWorkers();
+  sfCancel();
   clearThinking();
   resetGame();
 });
@@ -487,7 +458,7 @@ document.getElementById('undoBtn').addEventListener('click', ()=>{
   if(pendingPromo){ pendingPromo=null; document.getElementById('promoModal').classList.remove('show'); }
   if(moveHistory.length===0) return;
   gameToken++;
-  cancelWorkers();
+  sfCancel();
   // undo until it's player's turn again (undo CPU + player move) when possible
   restoreState(moveHistory.pop());
   if(turn===cpuSide && moveHistory.length>0){
@@ -506,7 +477,7 @@ document.getElementById('flipBtn').addEventListener('click', ()=>{
 });
 
 document.getElementById('side').addEventListener('change', ()=>{
-  cancelWorkers();
+  sfCancel();
   clearThinking();
   resetGame();
 });

@@ -19,18 +19,33 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
+      - name: Set up Android SDK + NDK r27c
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0 ndk;27.2.12479018'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: 8.7
 
-      - name: Test chess engine (perft + search)
+      - name: Test legacy JS chess engine (perft + search)
         run: node tools/engine-test.js
+
+      - name: Build Stockfish 19 full (native arm64 PIE)
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          export PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          curl -fsSL https://github.com/official-stockfish/Stockfish/archive/refs/tags/sf_19.tar.gz -o /tmp/sf19.tar.gz
+          mkdir -p /tmp/sf19
+          tar -xzf /tmp/sf19.tar.gz -C /tmp/sf19
+          cd /tmp/sf19/Stockfish-sf_19/src
+          make -j"$(nproc)" build ARCH=armv8 COMP=ndk EXTRALDFLAGS='-Wl,-z,max-page-size=16384'
+          readelf -h stockfish | grep -q 'Type:.*DYN'   # wajib PIE untuk Android 10+
+          mkdir -p "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
+          cp stockfish "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libstockfish.so"
+          ls -lh "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libstockfish.so"
 
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
